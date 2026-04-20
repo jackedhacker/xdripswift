@@ -66,33 +66,15 @@ extension XDripWatchComplication.EntryView {
                     .foregroundStyle(.teal)
                     .padding(0)
                     
-                    Text(Texts_WatchComplication.goTo)
-                        .font(.system(size: entry.widgetState.isSmallScreen() ? 10 : 14))
-                        .foregroundStyle(.colorPrimary)
-                    
-                    + Text(" \(ConstantsHomeView.applicationName)")
-                        .font(.system(size: entry.widgetState.isSmallScreen() ? 10 : 14)).bold()
-                        .foregroundStyle(.white)
-                    
-                    + Text(" -> ")
-                        .font(.system(size: entry.widgetState.isSmallScreen() ? 10 : 14))
-                        .foregroundStyle(.colorPrimary)
-                    
-                    + Text(Texts_WatchComplication.settings)
-                        .font(.system(size: entry.widgetState.isSmallScreen() ? 10 : 14)).bold()
-                        .foregroundStyle(.white)
-                    
-                    + Text(" -> ")
-                        .font(.system(size: entry.widgetState.isSmallScreen() ? 10 : 14))
-                        .foregroundStyle(.colorPrimary)
-                    
-                    + Text(Texts_WatchComplication.appleWatch + " ")
-                        .font(.system(size: entry.widgetState.isSmallScreen() ? 10 : 14)).bold()
-                        .foregroundStyle(.white)
-                    
-                    + Text(Texts_WatchComplication.toEnable)
-                        .font(.system(size: entry.widgetState.isSmallScreen() ? 10 : 14))
-                        .foregroundStyle(.colorPrimary)
+                    let fs: CGFloat = entry.widgetState.isSmallScreen() ? 10 : 14
+                    let p1: Text = Text(Texts_WatchComplication.goTo).font(.system(size: fs)).foregroundStyle(.colorPrimary)
+                        + Text(" \(ConstantsHomeView.applicationName)").font(.system(size: fs)).bold().foregroundStyle(.white)
+                        + Text(" -> ").font(.system(size: fs)).foregroundStyle(.colorPrimary)
+                    let p2: Text = Text(Texts_WatchComplication.settings).font(.system(size: fs)).bold().foregroundStyle(.white)
+                        + Text(" -> ").font(.system(size: fs)).foregroundStyle(.colorPrimary)
+                        + Text(Texts_WatchComplication.appleWatch + " ").font(.system(size: fs)).bold().foregroundStyle(.white)
+                        + Text(Texts_WatchComplication.toEnable).font(.system(size: fs)).foregroundStyle(.colorPrimary)
+                    (p1 + p2)
                 }
             }
         }

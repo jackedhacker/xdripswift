@@ -26,4 +26,8 @@ enum ConstantsDefaultAlertLevels {
     
     // in hours, after how many hours alert to request a new calibration
     static let calibration = 24
+
+    // predictive low: minutes ahead to look (value) and BG threshold in mg/dL (trigger)
+    static let predictiveLow = 15
+    static let predictiveLowTriggerValue = 80
 }

@@ -96,6 +96,8 @@ extension UserDefaults {
         
         /// should the screen/chart be allowed to rotate?
         case showMiniChart = "showMiniChart"
+        /// demo mode enabled - shows 90 days of generated test data instead of real sensor data
+        case demoModeEnabled = "demoModeEnabled"
         /// hours to show on the mini-chart?
         case miniChartHoursToShow = "miniChartHoursToShow"
         /// should the screen/chart be allowed to rotate?
@@ -2690,6 +2692,14 @@ extension UserDefaults {
         }
     }
     
+    var demoModeEnabled: Bool {
+        get { return bool(forKey: Key.demoModeEnabled.rawValue) }
+        set {
+            set(newValue, forKey: Key.demoModeEnabled.rawValue)
+            if !newValue { DemoDataManager.invalidateCache() }
+        }
+    }
+
     // MARK: - Snooze
     
     /// used by the observer in RVC to update the UI for the snooze status

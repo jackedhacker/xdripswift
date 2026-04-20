@@ -44,6 +44,14 @@ class Texts_Alerts {
     static let fastRiseTitle: String = {
         return NSLocalizedString("alerts_fastrise", tableName: filename, bundle: Bundle.main, value: "Fast Rise Alarm", comment: "When fast drop alert rises, this is the start of the text shown in the title of the alert notification, also in alert settings list, for the name of the alert")
     }()
+
+    static let predictiveLowTitle: String = {
+        return NSLocalizedString("alerts_predictivelow", tableName: filename, bundle: Bundle.main, value: "Predicted Low Alarm", comment: "Alert title when glucose is predicted to go low within the configured number of minutes")
+    }()
+
+    static let predictiveLowIn: String = {
+        return NSLocalizedString("alerts_predictivelow_in", tableName: filename, bundle: Bundle.main, value: "low in", comment: "Part of the predictive low alert body, e.g. '95 → low in ~12 minutes'")
+    }()
     
     static let snooze: String = {
         return NSLocalizedString("alerts_snooze", tableName: filename, bundle: Bundle.main, value: "Snooze", comment: "Action text for alerts. This is the button that allows to snooze the alert")

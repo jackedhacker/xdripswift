@@ -18,6 +18,7 @@ public enum AlertKind: Int, CaseIterable {
     case fastdrop = 7
     case fastrise = 8
     case phonebatterylow = 9
+    case predictivelow = 10
 
     /// this is used for presentation in UI table view. It allows to order the alert kinds in the view, different than they case ordering, and so allows to add new cases
     init?(forSection section: Int) {
@@ -42,6 +43,8 @@ public enum AlertKind: Int, CaseIterable {
             self = .batterylow
         case 9:
             self = .phonebatterylow
+        case 10:
+            self = .predictivelow
         default:
             fatalError("in AlertKind initializer init(forRowAt row: Int), there's no case for the rownumber")
         }
@@ -70,6 +73,8 @@ public enum AlertKind: Int, CaseIterable {
             return 6
         case 9: // phone battery low
             return 9
+        case 10: // predictive low
+            return 10
         default:
             fatalError("in alertKindRawValue, unknown case")
         }
@@ -78,7 +83,7 @@ public enum AlertKind: Int, CaseIterable {
     /// if true, then this type of alert will (if raised) create an immediate notification which will have the current reading as text - simply means there's no need to create an additional notification with the current reading
     func createsImmediateNotificationWithBGReading() -> Bool {
         switch self {
-        case .low, .high, .verylow, .veryhigh, .fastdrop, .fastrise:
+        case .low, .high, .verylow, .veryhigh, .fastdrop, .fastrise, .predictivelow:
             return true
         default:
             return false
@@ -97,7 +102,7 @@ public enum AlertKind: Int, CaseIterable {
     ///  - fast rise: triggerValue specifies the BG value above which the alert will trigger
     func needsAlertTriggerValue() -> Bool {
         switch self {
-        case .fastdrop, .fastrise:
+        case .fastdrop, .fastrise, .predictivelow:
             return true
         default:
             return false
@@ -114,12 +119,22 @@ public enum AlertKind: Int, CaseIterable {
             return false
         }
     }
+
+    /// if value represents minutes (lookahead window), return true
+    func valueIsMinutes() -> Bool {
+        switch self {
+        case .predictivelow:
+            return true
+        default:
+            return false
+        }
+    }
     
     /// if the trigger value is a bg value, return true
     /// will only be useful in UI
     func triggervalueIsABgValue() -> Bool {
         switch self {
-        case .fastdrop, .fastrise:
+        case .fastdrop, .fastrise, .predictivelow:
             return true
         default:
             return false
@@ -153,6 +168,8 @@ public enum AlertKind: Int, CaseIterable {
             return ConstantsDefaultAlertLevels.fastrise
         case .phonebatterylow:
             return ConstantsDefaultAlertLevels.defaultBatteryAlertLevelPhone
+        case .predictivelow:
+            return ConstantsDefaultAlertLevels.predictiveLow
         }
     }
     
@@ -163,6 +180,8 @@ public enum AlertKind: Int, CaseIterable {
             return ConstantsDefaultAlertLevels.fastdropTriggerValue
         case .fastrise:
             return ConstantsDefaultAlertLevels.fastriseTriggerValue
+        case .predictivelow:
+            return ConstantsDefaultAlertLevels.predictiveLowTriggerValue
         default:
             return 0
         }
@@ -191,6 +210,8 @@ public enum AlertKind: Int, CaseIterable {
             return "fastrise"
         case .phonebatterylow:
             return "phonebatterylow"
+        case .predictivelow:
+            return "predictivelow"
         }
     }
     
@@ -387,16 +408,42 @@ public enum AlertKind: Int, CaseIterable {
         case .phonebatterylow:
             // if alertEntry not enabled, return false
             if !currentAlertEntry.alertType.enabled { return (false, nil, nil, nil) }
-            
+
             // Create battery info similar to transmitter battery info
             UIDevice.current.isBatteryMonitoringEnabled = true
             let phoneBatteryLevel = Int(UIDevice.current.batteryLevel * 100)
-            
+
             // Check if battery level is below threshold, similar to transmitter check
             if currentAlertEntry.value > phoneBatteryLevel {
                 return (true, "", Texts_Alerts.phoneBatteryLowAlertTitle, nil)
             }
-            
+
+            return (false, nil, nil, nil)
+
+        case .predictivelow:
+            if !currentAlertEntry.alertType.enabled { return (false, nil, nil, nil) }
+
+            guard let lastBgReading = lastBgReading else { return (false, nil, nil, nil) }
+            if lastBgReading.calculatedValue == 0.0 { return (false, nil, nil, nil) }
+
+            // slope is in mg/dL per millisecond — convert to per minute
+            let slopePerMinute = lastBgReading.calculatedValueSlope * 60000.0
+
+            // only fire when trending down
+            if slopePerMinute >= 0 { return (false, nil, nil, nil) }
+
+            let minutesAhead = Double(currentAlertEntry.value)
+            let threshold = Double(currentAlertEntry.triggerValue)
+            let predictedValue = lastBgReading.calculatedValue + (slopePerMinute * minutesAhead)
+
+            if predictedValue.bgValueRounded(mgDl: isMgDl) < threshold.bgValueRounded(mgDl: isMgDl) {
+                // estimate minutes until crossing threshold
+                let minutesUntilLow = (lastBgReading.calculatedValue - threshold) / (-slopePerMinute)
+                let minutesUntilLowRounded = Int(minutesUntilLow.rounded())
+                let body = createAlertBodyForBgReadingAlerts(bgReading: lastBgReading, alertKind: self) + " → " + Texts_Alerts.predictiveLowIn + " ~\(minutesUntilLowRounded) " + Texts_Common.minutes
+                return (true, body, Texts_Alerts.predictiveLowTitle, nil)
+            }
+
             return (false, nil, nil, nil)
         }
     }
@@ -424,6 +471,8 @@ public enum AlertKind: Int, CaseIterable {
             return ConstantsNotifications.NotificationIdentifiersForAlerts.fastRiseAlert
         case .phonebatterylow:
             return ConstantsNotifications.NotificationIdentifiersForAlerts.phoneBatteryLow
+        case .predictivelow:
+            return ConstantsNotifications.NotificationIdentifiersForAlerts.predictiveLowAlert
         }
     }
     
@@ -450,6 +499,8 @@ public enum AlertKind: Int, CaseIterable {
             return Texts_Alerts.fastRiseTitle
         case .phonebatterylow:
             return Texts_Alerts.phoneBatteryLowAlertTitle
+        case .predictivelow:
+            return Texts_Alerts.predictiveLowTitle
         }
     }
     
@@ -471,6 +522,8 @@ public enum AlertKind: Int, CaseIterable {
             }
         case .phonebatterylow:
             return "%"
+        case .predictivelow:
+            return Texts_Common.minutes
         }
     }
     
@@ -480,7 +533,7 @@ public enum AlertKind: Int, CaseIterable {
         switch self {
         case .verylow, .veryhigh, .fastdrop:
             return .urgent
-        case .low, .high, .fastrise:
+        case .low, .high, .fastrise, .predictivelow:
             return .warning
         default:
             return .normal
@@ -504,6 +557,8 @@ private func createAlertTitleForBgReadingAlerts(alertKind: AlertKind) -> String 
         return Texts_Alerts.fastDropTitle
     case .fastrise:
         return Texts_Alerts.fastRiseTitle
+    case .predictivelow:
+        return Texts_Alerts.predictiveLowTitle
     case .missedreading, .calibration, .batterylow, .phonebatterylow:
         return ""
     }

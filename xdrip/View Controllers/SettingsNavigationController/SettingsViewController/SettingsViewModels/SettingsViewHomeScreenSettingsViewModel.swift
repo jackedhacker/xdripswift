@@ -39,7 +39,10 @@ fileprivate enum Setting:Int, CaseIterable {
     
     //urgent low value
     case urgentLowMarkValue = 9
-    
+
+    // demo/test mode - show generated test data
+    case demoModeEnabled = 10
+
 }
 
 /// conforms to SettingsViewModelProtocol for all general settings in the first sections screen
@@ -65,7 +68,10 @@ struct SettingsViewHomeScreenSettingsViewModel:SettingsViewModelProtocol {
             
         case .screenLockDimmingType, .urgentHighMarkValue, .highMarkValue, .targetMarkValue, .lowMarkValue, .urgentLowMarkValue:
             return nil
-            
+
+        case .demoModeEnabled:
+            return UISwitch(isOn: UserDefaults.standard.demoModeEnabled, action: {(isOn:Bool) in UserDefaults.standard.demoModeEnabled = isOn})
+
         }
     }
     
@@ -175,6 +181,11 @@ struct SettingsViewHomeScreenSettingsViewModel:SettingsViewModelProtocol {
                     UserDefaults.standard.allowMainChartAutoReset = true
                 }
             })
+
+        case .demoModeEnabled:
+            return SettingsSelectedRowAction.callFunction(function: {
+                UserDefaults.standard.demoModeEnabled = !UserDefaults.standard.demoModeEnabled
+            })
         }
     }
     
@@ -220,6 +231,9 @@ struct SettingsViewHomeScreenSettingsViewModel:SettingsViewModelProtocol {
             
         case .urgentLowMarkValue:
             return "🔴 " + Texts_SettingsView.labelUrgentLowValue
+
+        case .demoModeEnabled:
+            return "🧪 " + Texts_SettingsView.demoModeEnabled
         }
     }
     
@@ -231,7 +245,7 @@ struct SettingsViewHomeScreenSettingsViewModel:SettingsViewModelProtocol {
         case .screenLockDimmingType, .urgentHighMarkValue, .highMarkValue, .lowMarkValue, .urgentLowMarkValue, .targetMarkValue:
             return UITableViewCell.AccessoryType.disclosureIndicator
             
-        case .allowScreenRotation, .showClockWhenScreenIsLocked, .showMiniChart, .allowMainChartAutoReset:
+        case .allowScreenRotation, .showClockWhenScreenIsLocked, .showMiniChart, .allowMainChartAutoReset, .demoModeEnabled:
             return UITableViewCell.AccessoryType.none
             
         }
@@ -260,10 +274,10 @@ struct SettingsViewHomeScreenSettingsViewModel:SettingsViewModelProtocol {
         case .screenLockDimmingType:
             return UserDefaults.standard.screenLockDimmingType.description
             
-        case .allowScreenRotation, .showClockWhenScreenIsLocked, .showMiniChart, .allowMainChartAutoReset:
+        case .allowScreenRotation, .showClockWhenScreenIsLocked, .showMiniChart, .allowMainChartAutoReset, .demoModeEnabled:
             return nil
-            
+
         }
     }
-    
+
 }

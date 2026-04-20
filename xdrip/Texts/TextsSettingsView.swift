@@ -270,6 +270,10 @@ class Texts_SettingsView {
         return NSLocalizedString("settingsviews_allowMainChartAutoReset", tableName: filename, bundle: Bundle.main, value: "Auto Reset Main Chart", comment: "home screen settings, should the main chart automatically reset the y-axis and date to current values every 15 seconds")
     }()
 
+    static let demoModeEnabled: String = {
+        return NSLocalizedString("settingsviews_demoModeEnabled", tableName: filename, bundle: Bundle.main, value: "Demo Mode (Test Data)", comment: "home screen settings, enables 90 days of generated test data for UI testing")
+    }()
+
     static let labelUrgentHighValue: String = {
         return NSLocalizedString("settingsviews_urgentHighValue", tableName: filename, bundle: Bundle.main, value: "Urgent High Value", comment: "home screen settings, urgent high value")
     }()

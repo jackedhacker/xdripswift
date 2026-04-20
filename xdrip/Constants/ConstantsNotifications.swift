@@ -20,6 +20,8 @@ enum ConstantsNotifications {
         static let fastRiseAlert = "fastRiseAlert"
         /// phone battery low
         static let phoneBatteryLow = "phoneBatteryLow"
+        /// predictive low
+        static let predictiveLowAlert = "predictiveLowAlert"
     }
     
     /// identifiers for calibration requests

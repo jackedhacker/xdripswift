@@ -215,6 +215,8 @@ extension AlertSettingsViewControllerData {
                 triggerValueText = Texts_Alerts.alertWhenBelowValue
             case .fastrise:
                 triggerValueText = Texts_Alerts.alertWhenAboveValue
+            case .predictivelow:
+                triggerValueText = Texts_Alerts.alertWhenBelowValue
             default:
                 break
             }

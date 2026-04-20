@@ -6,6 +6,8 @@
     <string>app-store-connect</string>
     <key>teamID</key>
     <string>K7D633LQAJ</string>
+    <key>signingStyle</key>
+    <string>automatic</string>
     <key>uploadSymbols</key>
     <true/>
     <key>uploadBitcode</key>

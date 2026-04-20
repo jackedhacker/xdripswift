@@ -1,5 +1,7 @@
 # xdrip personal build + TestFlight publish
-# Usage: APP_PASSWORD=xxxx-xxxx-xxxx-xxxx make testflight
+# Store APP_PASSWORD in .env (gitignored) — it's loaded automatically
+-include .env
+export APP_PASSWORD
 
 WORKSPACE    = xdrip.xcworkspace
 SCHEME       = xdrip

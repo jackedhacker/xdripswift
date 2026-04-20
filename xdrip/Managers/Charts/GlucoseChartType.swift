@@ -7,8 +7,10 @@
 //
 
 import Foundation
-import UIKit
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// holds and returns the different parameters used for creating the newer (2024) SwiftUI glucose charts
 public enum GlucoseChartType: Int, CaseIterable {
@@ -226,15 +228,17 @@ public enum GlucoseChartType: Int, CaseIterable {
     
     func xAxisShowLabels() -> Bool {
         switch self {
-        case .siriGlucoseIntent, .widgetSystemLarge:
+        case .siriGlucoseIntent, .widgetSystemLarge, .watchApp, .watchAppWithAIDStatus:
             return true
         default:
             return false
         }
     }
-    
+
     func xAxisLabelEveryHours() -> Int {
         switch self {
+        case .watchApp, .watchAppWithAIDStatus:
+            return 2
         default:
             return 1
         }
@@ -263,7 +267,7 @@ public enum GlucoseChartType: Int, CaseIterable {
     
     func yAxisShowLabels() -> Visibility {
         switch self {
-        case .siriGlucoseIntent, .widgetSystemLarge, .notificationExpanded:
+        case .siriGlucoseIntent, .widgetSystemLarge, .notificationExpanded, .watchApp, .watchAppWithAIDStatus:
             return .automatic
         default:
             return .hidden

@@ -1042,7 +1042,11 @@ public class GlucoseChartManager {
     ///     - the firstGlucoseChartPoint in the tuple is the oldest ChartPoint in the three arrays
     ///     - the lastGlucoseChartPoint in the tuple is the most recent ChartPoint in the three arrays
     private func getGlucoseChartPoints(startDate: Date, endDate: Date, bgReadingsAccessor: BgReadingsAccessor, on managedObjectContext: NSManagedObjectContext) -> GlucoseChartPointsType {
-        
+
+        if UserDefaults.standard.demoModeEnabled {
+            return getDemoGlucoseChartPoints(startDate: startDate, endDate: endDate)
+        }
+
         // get bgReadings between the two dates
         let bgReadings = bgReadingsAccessor.getBgReadings(from: startDate, to: endDate, on: managedObjectContext)
         
@@ -1097,10 +1101,44 @@ public class GlucoseChartManager {
         }
         
         return (urgentRangeChartPoints, inRangeChartPoints, notUrgentRangeChartPoints, firstGlucoseChartPoint, lastGlucoseChartPoint, maximumValueInGlucoseChartPoints)
-        
+
     }
-    
-    
+
+    private func getDemoGlucoseChartPoints(startDate: Date, endDate: Date) -> GlucoseChartPointsType {
+        let demo = DemoDataManager.getDemoData()
+        let formatter = data().chartPointDateFormatter
+        let isMgDl = UserDefaults.standard.bloodGlucoseUnitIsMgDl
+
+        var urgentRange = [ChartPoint]()
+        var inRange = [ChartPoint]()
+        var notUrgentRange = [ChartPoint]()
+        var first: ChartPoint?
+        var last: ChartPoint?
+        var maximum: Double?
+
+        for (value, date) in zip(demo.values, demo.dates) {
+            guard date >= startDate, date <= endDate, value > 0 else { continue }
+            let point = ChartPoint(
+                x: ChartAxisValueDate(date: date, formatter: formatter),
+                y: ChartAxisValueDouble(value.mgDlToMmol(mgDl: isMgDl))
+            )
+            if value < UserDefaults.standard.lowMarkValue && value > UserDefaults.standard.urgentLowMarkValue
+                || value > UserDefaults.standard.highMarkValue && value < UserDefaults.standard.urgentHighMarkValue {
+                notUrgentRange.append(point)
+            } else if value >= UserDefaults.standard.urgentHighMarkValue || value <= UserDefaults.standard.urgentLowMarkValue {
+                urgentRange.append(point)
+            } else {
+                inRange.append(point)
+            }
+            last = last != nil ? max(last!, point) : point
+            first = first != nil ? min(first!, point) : point
+            maximum = maximum != nil ? max(maximum!, value) : value
+        }
+
+        return (urgentRange, inRange, notUrgentRange, first, last, maximum)
+    }
+
+
     private func getCalibrationChartPoints(startDate: Date, endDate: Date, calibrationsAccessor: CalibrationsAccessor, on managedObjectContext: NSManagedObjectContext) -> [ChartPoint] {
         
         // get calibrations between the two dates

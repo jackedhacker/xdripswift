@@ -122,3 +122,4 @@ xdripswift.wiki/
 commit.txt
 
 *.bak
+.env

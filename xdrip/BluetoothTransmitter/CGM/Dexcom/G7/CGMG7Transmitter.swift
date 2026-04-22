@@ -350,6 +350,24 @@ class CGMG7Transmitter: BluetoothTransmitter, CGMTransmitter {
                     self.cgmTransmitterDelegate?.cgmTransmitterInfoReceived(glucoseData: &copy, transmitterBatteryInfo: nil, sensorAge: self.sensorAge)
                 }
 
+                // If there's a gap since the last reading and we're not in coexistence with
+                // another authenticated app, request backfill so the sensor pushes queued readings
+                if let previousLastReading = self.timeStampLastReading,
+                   g7GlucoseMessage.timeStamp.timeIntervalSince(previousLastReading) > (5 * 60 + 30),
+                   self.currentlyAuthenticatedDeviceName == nil,
+                   let wc = self.writeControlCharacteristic {
+
+                    let transmitterStartDate = Date().addingTimeInterval(-g7GlucoseMessage.sensorAge)
+                    let backfillStart = max(previousLastReading, Date(timeIntervalSinceNow: -ConstantsDexcomG7.maxBackfillPeriod))
+                    let backfillTxMessage = DexcomBackfillTxMessage(startTime: backfillStart, endTime: g7GlucoseMessage.timeStamp, transmitterStartDate: transmitterStartDate)
+
+                    trace("    G7 gap of %{public}@ min detected, requesting backfill from %{public}@", log: self.log, category: ConstantsLog.categoryCGMG7, type: .info,
+                          String(Int(g7GlucoseMessage.timeStamp.timeIntervalSince(previousLastReading) / 60)),
+                          previousLastReading.description(with: .current))
+
+                    _ = self.writeDataToPeripheral(data: backfillTxMessage.data, characteristicToWriteTo: wc, type: .withResponse)
+                }
+
                 // Update last delivered timestamp
                 self.timeStampLastReading = g7GlucoseMessage.timeStamp
 

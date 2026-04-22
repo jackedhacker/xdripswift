@@ -20,9 +20,6 @@ class CGMG7Transmitter: BluetoothTransmitter, CGMTransmitter {
     /// buffer for raw backfill frames that may arrive before sensorAge is known or parsable
     private var pendingBackfillRawFrames: [Data] = []
 
-    /// prevents sending duplicate AuthChallengeTx within a single connection session
-    private var authChallengeTxSent = false
-
 
     // MARK: UUID's
     
@@ -252,9 +249,6 @@ class CGMG7Transmitter: BluetoothTransmitter, CGMTransmitter {
         receiveAuthenticationCharacteristic = nil
         communicationCharacteristic = nil
         backfillCharacteristic = nil
-
-        // reset per-connection auth state
-        authChallengeTxSent = false
     }
 
     override func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
@@ -444,71 +438,30 @@ class CGMG7Transmitter: BluetoothTransmitter, CGMTransmitter {
 
             trace("in peripheralDidUpdateValueFor, data = %{public}@", log: log, category: ConstantsLog.categoryCGMG7, type: .debug, value.hexEncodedString())
 
-            guard let opCode = DexcomTransmitterOpCode(rawValue: value[0]) else { break }
+            if let authChallengeRxMessage = AuthChallengeRxMessage(data: value) {
 
-            switch opCode {
+                if authChallengeRxMessage.paired, authChallengeRxMessage.authenticated {
 
-            case .authRequestRx:
-                // Sensor is asking us to prove we know the transmitter ID — standalone auth path.
-                guard !authChallengeTxSent else {
-                    trace("    G7 standalone: authRequestRx, authChallengeTx already sent, ignoring duplicate", log: log, category: ConstantsLog.categoryCGMG7, type: .debug)
-                    break
-                }
-                guard let authRequestRxMessage = AuthRequestRxMessage(data: value) else {
-                    trace("    G7 standalone: failed to parse authRequestRx", log: log, category: ConstantsLog.categoryCGMG7, type: .error)
-                    break
-                }
-                guard let txId = g7TransmitterIdForCrypto(),
-                      let challengeHash = CGMG7Transmitter.computeHash(txId, of: authRequestRxMessage.challenge) else {
-                    trace("    G7 standalone: could not compute challenge hash (txId=%{public}@)", log: log, category: ConstantsLog.categoryCGMG7, type: .error, deviceName ?? "nil")
-                    break
-                }
-                let authChallengeTxMessage = AuthChallengeTxMessage(challengeHash: challengeHash)
-                trace("    G7 standalone: sending authChallengeTx, txId=%{public}@", log: log, category: ConstantsLog.categoryCGMG7, type: .info, txId)
-                guard let authChar = receiveAuthenticationCharacteristic else { break }
-                _ = writeDataToPeripheral(data: authChallengeTxMessage.data, characteristicToWriteTo: authChar, type: .withResponse)
-                authChallengeTxSent = true
-
-            case .authChallengeRx:
-                if let authChallengeRxMessage = AuthChallengeRxMessage(data: value) {
-
-                    if authChallengeRxMessage.authenticated {
-                        // Authenticated — either Stelo/Dexcom app granted coexistence, or we just completed standalone auth.
-                        let source = authChallengeTxSent ? "standalone" : "coexistence"
-                        trace("    G7 %{public}@: paired=%{public}@ authenticated=true. Connected.", log: log, category: ConstantsLog.categoryCGMG7, type: .info, source, String(authChallengeRxMessage.paired))
-                        self.currentlyAuthenticatedDeviceName = self.deviceName
-
-                        if let authenticatedDeviceName = self.deviceName, authenticatedDeviceName.hasPrefix(transmitterId ?? "DX"), UserDefaults.standard.activeSensorTransmitterId != authenticatedDeviceName {
-                            UserDefaults.standard.activeSensorTransmitterId = authenticatedDeviceName
-                            trace("    active transmitter id set after authentication: %{public}@", log: log, category: ConstantsLog.categoryCGMG7, type: .info, authenticatedDeviceName)
-                        }
-
-                        DispatchQueue.main.async { [weak self] in
-                            guard let self = self else { return }
-                            self.bluetoothTransmitterDelegate?.didConnectTo(bluetoothTransmitter: self)
-                        }
-
-                    } else if !authChallengeRxMessage.paired {
-                        // Sensor is not paired with iOS at BLE level — send pair request to trigger system pairing dialog.
-                        trace("    G7 standalone: sensor needs BLE pairing, sending KeepAlive + PairRequest", log: log, category: ConstantsLog.categoryCGMG7, type: .info)
-                        if let authChar = receiveAuthenticationCharacteristic {
-                            _ = writeDataToPeripheral(data: KeepAliveTxMessage(time: 25).data, characteristicToWriteTo: authChar, type: .withResponse)
-                            _ = writeDataToPeripheral(data: PairRequestTxMessage().data, characteristicToWriteTo: authChar, type: .withResponse)
-                        }
-                        DispatchQueue.main.async { [weak self] in
-                            guard let self = self else { return }
-                            self.bluetoothTransmitterDelegate?.transmitterNeedsPairing(bluetoothTransmitter: self)
-                        }
-
-                    } else {
-                        // Paired but auth failed — wrong crypto key or sensor rejected us.
-                        trace("    G7 standalone: paired but authentication failed (authenticated=false). Will disconnect.", log: log, category: ConstantsLog.categoryCGMG7, type: .info)
-                        disconnect()
+                    trace("    connected to Dexcom G7/ONE+ that is paired and authenticated by other app. Will stay connected to this one.", log: log, category: ConstantsLog.categoryCGMG7, type: .info )
+                    self.currentlyAuthenticatedDeviceName = self.deviceName
+                    
+                    // when paired && authenticated:
+                    if let authenticatedDeviceName = self.deviceName, authenticatedDeviceName.hasPrefix(transmitterId ?? "DX"), UserDefaults.standard.activeSensorTransmitterId != authenticatedDeviceName {
+                        UserDefaults.standard.activeSensorTransmitterId = authenticatedDeviceName
+                        trace("    active transmitter id set after authentication: %{public}@", log: log, category: ConstantsLog.categoryCGMG7, type: .info, authenticatedDeviceName)
                     }
-                }
+                    
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self = self else { return }
 
-            default:
-                trace("    G7 auth characteristic: unhandled opcode %{public}@", log: log, category: ConstantsLog.categoryCGMG7, type: .debug, opCode.description)
+                        self.bluetoothTransmitterDelegate?.didConnectTo(bluetoothTransmitter: self)
+                    }
+                } else {
+
+                    trace("    connected to Dexcom G7/ONE+ that is not paired and/or authenticated by other app. Waiting briefly for data (coexistence)", log: log, category: ConstantsLog.categoryCGMG7, type: .info )
+                    // Do nothing here, the generic data-timeout will disconnect if no data arrives.
+
+                }
 
             }
 
@@ -585,7 +538,7 @@ class CGMG7Transmitter: BluetoothTransmitter, CGMTransmitter {
     }
     
     override func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
-
+        
         // DEBUG
         if error == nil {
             // move Write_Control confirmation to .info. Others remain .debug
@@ -596,17 +549,7 @@ class CGMG7Transmitter: BluetoothTransmitter, CGMTransmitter {
                 traceNotifyState(characteristic, label: "notify state updated (CoreBluetooth confirmed)")
             }
         }
-
-        // When auth characteristic notify is confirmed, kick off standalone auth handshake.
-        // In coexistence (Stelo running), the sensor will respond with authChallengeRx authenticated=true
-        // and we'll update currentlyAuthenticatedDeviceName as normal. In standalone mode the sensor
-        // sends authRequestRx (challenge) which we handle below.
-        if characteristic.uuid == CBUUID(string: CBUUID_Characteristic_UUID.CBUUID_Receive_Authentication.rawValue),
-           characteristic.isNotifying,
-           error == nil {
-            sendAuthRequestTxMessage()
-        }
-
+        
         if let error = error, error.localizedDescription.contains(find: "Encryption is insufficient") {
             trace("didUpdateNotificationStateFor: transient auth state (Encryption is insufficient) for %{public}@, characteristic %{public}@. Coexistence: disconnect only, no forget.",
                   log: log, category: ConstantsLog.categoryCGMG7, type: .info,
@@ -754,48 +697,6 @@ class CGMG7Transmitter: BluetoothTransmitter, CGMTransmitter {
         backfill = [GlucoseData]()
     }
     
-    /// Send AuthRequestTxMessage to initiate the standalone auth handshake
-    private func sendAuthRequestTxMessage() {
-        guard let authChar = receiveAuthenticationCharacteristic else {
-            trace("G7 standalone: sendAuthRequestTxMessage — authChar nil", log: log, category: ConstantsLog.categoryCGMG7, type: .debug)
-            return
-        }
-        let authMessage = AuthRequestTxMessage()
-        trace("G7 standalone: sending authRequestTxMessage", log: log, category: ConstantsLog.categoryCGMG7, type: .info)
-        _ = writeDataToPeripheral(data: authMessage.data, characteristicToWriteTo: authChar, type: .withResponse)
-    }
-
-    /// Extracts the 6-char transmitter ID from the BLE device name for use as the AES key.
-    /// G7: "DXABCDEF" → "ABCDEF"; Stelo/ONE+: "DX01ABCDEF" or "DX02ABCDEF" → "ABCDEF"
-    private func g7TransmitterIdForCrypto() -> String? {
-        guard let name = deviceName else { return nil }
-        // Strip known DX01/DX02 (4-char) or DX (2-char) prefix, then take up to 6 chars
-        let stripped: String
-        if name.hasPrefix("DX01") || name.hasPrefix("DX02") {
-            stripped = String(name.dropFirst(4))
-        } else if name.hasPrefix("DX") {
-            stripped = String(name.dropFirst(2))
-        } else {
-            stripped = name
-        }
-        guard stripped.count >= 6 else { return nil }
-        return String(stripped.prefix(6))
-    }
-
-    private static func cryptKey(_ id: String) -> Data? {
-        return "00\(id)00\(id)".data(using: .utf8)
-    }
-
-    private static func computeHash(_ id: String, of data: Data) -> Data? {
-        guard data.count == 8 else { return nil }
-        var doubleData = Data(capacity: 16)
-        doubleData.append(data)
-        doubleData.append(data)
-        guard let key = cryptKey(id),
-              let outData = try? AESCrypt.encryptData(doubleData, usingKey: key) else { return nil }
-        return outData[0..<8]
-    }
-
     private func addGlucoseValueToUserDefaults(_ newValue: Int) {
         // Als de array nil is, initialiseer ze
         if UserDefaults.standard.previousRawGlucoseValues == nil {

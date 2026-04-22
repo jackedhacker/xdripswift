@@ -354,7 +354,6 @@ class CGMG7Transmitter: BluetoothTransmitter, CGMTransmitter {
                 // another authenticated app, request backfill so the sensor pushes queued readings
                 if let previousLastReading = self.timeStampLastReading,
                    g7GlucoseMessage.timeStamp.timeIntervalSince(previousLastReading) > (5 * 60 + 30),
-                   self.currentlyAuthenticatedDeviceName == nil,
                    let wc = self.writeControlCharacteristic {
 
                     let transmitterStartDate = Date().addingTimeInterval(-g7GlucoseMessage.sensorAge)

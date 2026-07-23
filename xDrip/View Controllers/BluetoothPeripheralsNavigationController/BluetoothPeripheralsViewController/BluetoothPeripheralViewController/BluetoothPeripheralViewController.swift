@@ -812,9 +812,25 @@ class BluetoothPeripheralViewController: UIViewController {
     }
     
     private func requestTransmitterId() {
+        // For Dexcom G7 / ONE+ / Stelo, offer a "scan for nearby sensors" picker in addition to manual entry.
+        // These devices advertise a "DX…" name, so a live nearby-devices list removes the need to find and paste the id.
+        // This is especially useful in coexistence, where several DX devices may be in range at the same time.
+        switch expectedBluetoothPeripheralType {
+        case .DexcomG7Type, .DexcomG7HeartBeatType:
+            presentDexcomG7IdChoice()
+            return
+        default:
+            break
+        }
+
+        promptManualTransmitterId()
+    }
+
+    /// presents the original manual transmitter-id text entry. Used for all non-Dexcom-G7 types and as the manual fallback for Dexcom G7.
+    private func promptManualTransmitterId() {
         // unwrap bluetoothPeripheralManager
         guard let bluetoothPeripheralManager = bluetoothPeripheralManager else { return }
-        
+
         // set default text strings. These will be overwritten if needed.
         var transmitterIdTitleText = Texts_SettingsView.labelTransmitterId
         var transmitterIdMessageText = Texts_SettingsView.labelGiveTransmitterId
@@ -854,6 +870,53 @@ class BluetoothPeripheralViewController: UIViewController {
         }), forRowWithIndex: Setting.transmitterExtraRow4.rawValue, forSectionWithIndex: generalSettingSectionNumber, withSettingsViewModel: nil, tableView: tableView, forUIViewController: self)
     }
     
+    /// presents an alert letting the user choose between scanning for nearby Dexcom G7 / ONE+ / Stelo sensors and entering the transmitter id manually
+    private func presentDexcomG7IdChoice() {
+        let alert = UIAlertController(title: "Add Sensor", message: "Scan for nearby Dexcom G7 / ONE+ / Stelo sensors, or enter the transmitter ID manually.", preferredStyle: .alert)
+
+        alert.addAction(UIAlertAction(title: "Scan for Nearby Sensors", style: .default, handler: { [weak self] _ in
+            self?.presentDexcomG7Scanner()
+        }))
+
+        alert.addAction(UIAlertAction(title: "Enter ID Manually", style: .default, handler: { [weak self] _ in
+            self?.promptManualTransmitterId()
+        }))
+
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel, handler: nil))
+
+        present(alert, animated: true, completion: nil)
+    }
+
+    /// presents the live "nearby sensors" chooser
+    private func presentDexcomG7Scanner() {
+        let scanViewController = DexcomG7ScanViewController()
+
+        scanViewController.onDeviceSelected = { [weak self] deviceName in
+            self?.handlePickedG7Device(name: deviceName)
+        }
+
+        let navigationController = UINavigationController(rootViewController: scanViewController)
+        navigationController.modalPresentationStyle = .formSheet
+        present(navigationController, animated: true, completion: nil)
+    }
+
+    /// called when the user picks a specific Dexcom G7-style device from the scan list.
+    /// stores the full advertised device name as the transmitter id so the app connects to exactly this sensor (important in coexistence).
+    private func handlePickedG7Device(name: String) {
+        guard let bluetoothPeripheralManager = bluetoothPeripheralManager else { return }
+
+        // Store the full device name. BluetoothTransmitter matches expectedName using a case-insensitive "contains",
+        // so the full name yields an exact match to this specific sensor. The 6-char validation only applies to manual text entry.
+        let chosen = name.uppercased()
+        transmitterIdTempValue = chosen
+
+        // refresh the transmitter-id row so the chosen id is shown
+        tableView.reloadRows(at: [IndexPath(row: Setting.transmitterExtraRow4.rawValue, section: 0)], with: .none)
+
+        // transmitter id is now set, update the connect button label/state (mirrors the manual-entry actionHandler)
+        _ = BluetoothPeripheralViewController.setConnectButtonLabelTextAndGetStatusDetailedText(bluetoothPeripheral: bluetoothPeripheral, isScanning: isScanning, nfcScanNeeded: nfcScanNeeded, nfcScanSuccessful: nfcScanSuccessful, connectButtonOutlet: connectButtonOutlet, expectedBluetoothPeripheralType: expectedBluetoothPeripheralType, transmitterId: chosen, bluetoothPeripheralManager: bluetoothPeripheralManager as! BluetoothPeripheralManager)
+    }
+
     /// dismiss alert screen that shows info after clicking start scanning button (also used for nfc scan success/fail alerts)
     private func dismissInfoAlertWhenScanningStarts() {
         if let infoAlertWhenScanningStarts = infoAlertWhenScanningStarts {
@@ -1832,3 +1895,184 @@ extension BluetoothPeripheralViewController {
  - status = "NFC scan needed"
  - button = "try to connect" but button disabled
  */
+
+// MARK: - Dexcom G7 nearby-device scanner
+
+/// a single Dexcom G7 / ONE+ / Stelo device discovered while scanning for nearby sensors
+struct DiscoveredG7Device {
+    let identifier: UUID
+    let name: String
+    var rssi: Int
+    var lastSeen: Date
+}
+
+/// Lightweight, self-contained BLE scanner used only to present a "nearby sensors" chooser when adding a Dexcom G7 / ONE+ / Stelo.
+/// It uses its own CBCentralManager and never connects — it only collects advertising DX-named devices and reports them to `onUpdate`.
+final class DexcomG7DeviceScanner: NSObject, CBCentralManagerDelegate {
+
+    /// Dexcom G7 / ONE+ / Stelo advertise with this service uuid (same as CGMG7Transmitter's advertisement uuid)
+    private let advertisementServiceCBUUID = CBUUID(string: "FEBC")
+
+    private var centralManager: CBCentralManager?
+
+    /// discovered devices keyed by peripheral identifier, so repeated advertisements just refresh the entry
+    private var devicesByIdentifier: [UUID: DiscoveredG7Device] = [:]
+
+    /// called on the main thread whenever the discovered-device list changes, sorted by signal strength (strongest first)
+    var onUpdate: (([DiscoveredG7Device]) -> Void)?
+
+    /// starts (or restarts) scanning. Creates the central manager on first call; scanning begins once Bluetooth is powered on.
+    func startScanning() {
+        if centralManager == nil {
+            // nil queue → delegate callbacks arrive on the main queue, which is UI-safe for the picker
+            centralManager = CBCentralManager(delegate: self, queue: nil)
+        } else {
+            startScanIfPoweredOn()
+        }
+    }
+
+    /// stops scanning and tears down the central manager
+    func stopScanning() {
+        centralManager?.stopScan()
+        centralManager?.delegate = nil
+        centralManager = nil
+    }
+
+    private func startScanIfPoweredOn() {
+        guard let centralManager = centralManager, centralManager.state == .poweredOn, !centralManager.isScanning else { return }
+        centralManager.scanForPeripherals(withServices: [advertisementServiceCBUUID], options: nil)
+    }
+
+    private func notifyUpdate() {
+        let sorted = devicesByIdentifier.values.sorted { $0.rssi > $1.rssi }
+        onUpdate?(sorted)
+    }
+
+    // MARK: - CBCentralManagerDelegate
+
+    func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        if central.state == .poweredOn {
+            startScanIfPoweredOn()
+        }
+    }
+
+    func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral, advertisementData: [String : Any], rssi RSSI: NSNumber) {
+        // only surface Dexcom G7 / ONE+ / Stelo style names (they all start with "DX")
+        guard let name = peripheral.name, name.uppercased().hasPrefix("DX") else { return }
+
+        // CoreBluetooth reports 127 when RSSI is unavailable; treat that as a very weak signal
+        let rssiValue = RSSI.intValue
+        let normalisedRssi = (rssiValue == 127) ? -127 : rssiValue
+
+        devicesByIdentifier[peripheral.identifier] = DiscoveredG7Device(identifier: peripheral.identifier, name: name, rssi: normalisedRssi, lastSeen: Date())
+        notifyUpdate()
+    }
+}
+
+// MARK: - Dexcom G7 nearby-device picker
+
+/// Modal screen that shows a live list of nearby Dexcom G7 / ONE+ / Stelo sensors and lets the user tap the one to add,
+/// instead of finding and pasting the transmitter id by hand.
+final class DexcomG7ScanViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
+
+    /// called with the chosen device's advertised name when the user taps a row
+    var onDeviceSelected: ((String) -> Void)?
+
+    private let scanner = DexcomG7DeviceScanner()
+    private var devices: [DiscoveredG7Device] = []
+
+    private let tableView = UITableView(frame: .zero, style: .plain)
+    private let activityIndicator = UIActivityIndicatorView(style: .medium)
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+
+        title = "Nearby Sensors"
+        view.backgroundColor = .systemBackground
+
+        navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .cancel, target: self, action: #selector(cancelTapped))
+
+        // a spinner while scanning
+        activityIndicator.startAnimating()
+        navigationItem.leftBarButtonItem = UIBarButtonItem(customView: activityIndicator)
+
+        tableView.dataSource = self
+        tableView.delegate = self
+        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "g7cell")
+        tableView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(tableView)
+        NSLayoutConstraint.activate([
+            tableView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        ])
+
+        scanner.onUpdate = { [weak self] devices in
+            guard let self = self else { return }
+            self.devices = devices
+            self.tableView.reloadData()
+        }
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        scanner.startScanning()
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        scanner.stopScanning()
+    }
+
+    @objc private func cancelTapped() {
+        dismiss(animated: true, completion: nil)
+    }
+
+    // MARK: - UITableViewDataSource / Delegate
+
+    func numberOfSections(in tableView: UITableView) -> Int { return 1 }
+
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        return devices.count
+    }
+
+    func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+        return devices.isEmpty ? "Searching for nearby sensors…" : "Tap the sensor you want to add"
+    }
+
+    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: "g7cell", for: indexPath)
+        let device = devices[indexPath.row]
+
+        var content = cell.defaultContentConfiguration()
+        content.text = device.name
+        content.secondaryText = DexcomG7ScanViewController.signalDescription(forRssi: device.rssi)
+        cell.contentConfiguration = content
+        cell.accessoryType = .disclosureIndicator
+
+        return cell
+    }
+
+    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        let device = devices[indexPath.row]
+        let handler = onDeviceSelected
+        dismiss(animated: true) {
+            handler?(device.name)
+        }
+    }
+
+    /// rough signal-strength bars derived from RSSI (dBm)
+    private static func signalDescription(forRssi rssi: Int) -> String {
+        let bars: String
+        switch rssi {
+        case (-55)...: bars = "▮▮▮▮"
+        case (-65)...: bars = "▮▮▮▯"
+        case (-75)...: bars = "▮▮▯▯"
+        case (-85)...: bars = "▮▯▯▯"
+        default: bars = "▯▯▯▯"
+        }
+        return "\(bars)   \(rssi) dBm"
+    }
+}

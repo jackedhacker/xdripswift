@@ -30,9 +30,10 @@ struct StatisticsView: View {
 
             contentArea
         }
-        .background(Color(.systemGroupedBackground).ignoresSafeArea())
+        .background(StatisticsCalmStyle.background.ignoresSafeArea())
         .navigationTitle(Texts_Common.statisticsTitle)
         .navigationBarTitleDisplayMode(.large)
+        .toolbarBackground(StatisticsCalmStyle.background, for: .navigationBar)
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 OnlineHelpButton(topic: .statistics)
@@ -184,7 +185,7 @@ struct StatisticsView: View {
                 .overlay(Color(.separator))
         }
         .frame(maxWidth: .infinity)
-        .background(Color(.systemGroupedBackground))
+        .background(StatisticsCalmStyle.background)
     }
 
 }
@@ -203,6 +204,25 @@ private enum StatisticsPage: String, CaseIterable, Identifiable {
             return Texts_Common.statisticsTrends
         }
     }
+}
+
+/// Fork: when the calm iPhone home layout is active, Statistics uses the deep green of the home
+/// hero card instead of the stock grey, so the two screens read as one app. The existing light
+/// text colours stay legible on this background, so only surfaces change.
+private enum StatisticsCalmStyle {
+    static var isOn: Bool {
+        UIDevice.current.userInterfaceIdiom == .phone && !UserDefaults.standard.useClassicHomeLayout
+    }
+
+    static var background: Color {
+        isOn ? Color(red: 0.07, green: 0.13, blue: 0.11) : Color(.systemGroupedBackground)
+    }
+
+    static var cardFill: Color {
+        isOn ? Color(red: 0.12, green: 0.21, blue: 0.18) : Color(.secondarySystemGroupedBackground)
+    }
+
+    static var cardRadius: CGFloat { isOn ? 16 : 8 }
 }
 
 private enum StatisticsReportButton {
@@ -311,7 +331,7 @@ private struct StatisticsSummaryView: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 8))
+        .background(StatisticsCalmStyle.cardFill, in: RoundedRectangle(cornerRadius: StatisticsCalmStyle.cardRadius, style: .continuous))
     }
 }
 
@@ -824,7 +844,9 @@ private struct StatisticsSection<Content: View>: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline) {
                 Text(title)
-                    .font(.system(size: ConstantsStatistics.chartAxisLabelFontSize + 5, weight: .semibold))
+                    .font(StatisticsCalmStyle.isOn
+                        ? .system(size: ConstantsStatistics.chartAxisLabelFontSize + 8, weight: .regular, design: .serif)
+                        : .system(size: ConstantsStatistics.chartAxisLabelFontSize + 5, weight: .semibold))
                     .foregroundStyle(Color(.colorPrimary))
 
                 Spacer()
@@ -863,7 +885,7 @@ private struct StatisticsCard<Content: View>: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 8))
+        .background(StatisticsCalmStyle.cardFill, in: RoundedRectangle(cornerRadius: StatisticsCalmStyle.cardRadius, style: .continuous))
     }
 }
 
@@ -883,6 +905,6 @@ private struct StatisticsEmptyStateView: View {
         }
         .padding(24)
         .frame(maxWidth: .infinity, minHeight: 220)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 8))
+        .background(StatisticsCalmStyle.cardFill, in: RoundedRectangle(cornerRadius: StatisticsCalmStyle.cardRadius, style: .continuous))
     }
 }

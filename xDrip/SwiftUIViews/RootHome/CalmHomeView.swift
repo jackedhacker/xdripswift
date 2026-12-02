@@ -101,6 +101,54 @@ struct CalmHomeActivityItem: Identifiable {
     }
 }
 
+// MARK: - Week summary
+
+/// Time in range for one calendar day, for the home screen's "Last 7 days" strip.
+struct CalmDaySummary: Identifiable {
+    let date: Date
+    let inRangePercentage: Double
+    let sampleCount: Int
+
+    var id: Date { date }
+
+    /// Builds one summary per calendar day for the last `days` days (today included), using the
+    /// same time-in-range limits as the home statistics tile. Days without readings keep a zero
+    /// sample count so the strip can show them as empty rather than as 0%.
+    static func load(coreDataManager: CoreDataManager, days: Int = 7) -> [CalmDaySummary] {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+        guard let firstDay = calendar.date(byAdding: .day, value: -(days - 1), to: today) else { return [] }
+
+        let readings = BgReadingsAccessor(coreDataManager: coreDataManager).getLatestBgReadings(
+            limit: nil,
+            fromDate: firstDay,
+            forSensor: nil,
+            ignoreRawData: true,
+            ignoreCalculatedValue: false
+        )
+
+        let rangeType = UserDefaults.standard.timeInRangeType
+        let low = rangeType.lowerLimitInMgDl
+        let high = rangeType.higherLimitInMgDl
+
+        var totals: [Date: (inRange: Int, count: Int)] = [:]
+        for reading in readings where reading.calculatedValue > 0 {
+            let day = calendar.startOfDay(for: reading.timeStamp)
+            var entry = totals[day] ?? (0, 0)
+            entry.count += 1
+            if reading.calculatedValue >= low && reading.calculatedValue <= high { entry.inRange += 1 }
+            totals[day] = entry
+        }
+
+        return (0..<days).compactMap { offset in
+            guard let day = calendar.date(byAdding: .day, value: offset, to: firstDay) else { return nil }
+            let entry = totals[day] ?? (0, 0)
+            let percentage = entry.count > 0 ? Double(entry.inRange) / Double(entry.count) * 100 : 0
+            return CalmDaySummary(date: day, inRangePercentage: percentage, sampleCount: entry.count)
+        }
+    }
+}
+
 // MARK: - Home view
 
 struct CalmHomeView<Banner: View, Therapy: View>: View {
@@ -115,6 +163,7 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
     let showsSensor: Bool
     let dataSourceTitle: String
     let activity: [CalmHomeActivityItem]
+    let week: [CalmDaySummary]
     let isScreenLocked: Bool
     let snoozeSystemImage: String
     let actions: RootHomeActions
@@ -136,6 +185,7 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
                 therapy()
                 trendCard.calmEntrance(3, appeared)
                 if showsStatistics { statTiles.calmEntrance(4, appeared) }
+                if week.contains(where: { $0.sampleCount > 0 }) { weekStrip.calmEntrance(4, appeared) }
                 if showsSensor && !sensor.title.isEmpty { sensorCard.calmEntrance(5, appeared) }
                 activityLog.calmEntrance(6, appeared)
             }
@@ -336,6 +386,15 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
                 .frame(height: 200)
 
             HStack {
+                Button(action: actions.showStatistics) {
+                    HStack(spacing: 4) {
+                        Text("See trends")
+                        Image(systemName: "arrow.right")
+                    }
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(CalmHomePalette.line)
+                }
+                .buttonStyle(.plain)
                 Spacer()
                 Text("Touch chart to explore")
                     .font(.system(size: 13))
@@ -438,6 +497,79 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
         .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(fill))
         .contentShape(Rectangle())
         .onTapGesture(perform: actions.cycleStatisticsType)
+    }
+
+    // MARK: Week
+
+    private var weekStrip: some View {
+        Button(action: actions.showStatistics) {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Last 7 days")
+                        .font(.system(size: 22, weight: .regular, design: .serif))
+                        .foregroundStyle(CalmHomePalette.ink)
+                    Spacer()
+                    HStack(spacing: 4) {
+                        Text("Time in range")
+                        Image(systemName: "chevron.right")
+                    }
+                    .font(.system(size: 13))
+                    .foregroundStyle(CalmHomePalette.secondaryInk)
+                }
+
+                HStack(alignment: .bottom, spacing: 8) {
+                    ForEach(week) { day in
+                        weekBar(day)
+                    }
+                }
+            }
+            .padding(20)
+            .background(
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .fill(CalmHomePalette.card)
+                    .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(CalmHomePalette.border, lineWidth: 1))
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Last 7 days time in range. Opens statistics.")
+    }
+
+    private func weekBar(_ day: CalmDaySummary) -> some View {
+        let hasData = day.sampleCount > 0
+        let fraction = hasData ? max(day.inRangePercentage / 100, 0.04) : 0
+        let isToday = Calendar.current.isDateInToday(day.date)
+
+        return VStack(spacing: 6) {
+            Text(hasData ? "\(Int(day.inRangePercentage.rounded()))" : "–")
+                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                .foregroundStyle(CalmHomePalette.ink.opacity(hasData ? 0.9 : 0.4))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+
+            GeometryReader { geometry in
+                ZStack(alignment: .bottom) {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(CalmHomePalette.segmentTrack)
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(weekBarColor(day.inRangePercentage))
+                        .frame(height: geometry.size.height * fraction)
+                }
+            }
+            .frame(height: 64)
+
+            Text(day.date.formatted(.dateTime.weekday(.narrow)))
+                .font(.system(size: 12, weight: isToday ? .bold : .regular))
+                .foregroundStyle(isToday ? CalmHomePalette.ink : CalmHomePalette.secondaryInk)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    /// Green at or above the common 70% daily target, amber between 50 and 70, coral below.
+    private func weekBarColor(_ percentage: Double) -> Color {
+        if percentage >= 70 { return CalmHomePalette.line }
+        if percentage >= 50 { return CalmHomePalette.highPill }
+        return CalmHomePalette.lowPill
     }
 
     // MARK: Sensor

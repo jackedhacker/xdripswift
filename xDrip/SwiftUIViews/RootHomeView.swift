@@ -87,6 +87,7 @@ struct RootHomeView: View {
     @AppStorage(UserDefaults.Key.demoModeEnabled.rawValue) private var demoModeEnabled = false
     @AppStorage(UserDefaults.Key.useClassicHomeLayout.rawValue) private var useClassicHomeLayout = false
     @State private var calmActivityItems: [CalmHomeActivityItem] = []
+    @State private var calmWeek: [CalmDaySummary] = []
 
     private let actions: RootHomeActions
     private let chartRefreshTimer = Timer.publish(every: ConstantsHomeView.updateHomeViewIntervalInSeconds, on: .main, in: .common).autoconnect()
@@ -322,6 +323,7 @@ struct RootHomeView: View {
             showsSensor: state.visibility.showsSensor,
             dataSourceTitle: state.visibility.showsDataSource ? state.dataSource.title : "",
             activity: calmActivityItems,
+            week: calmWeek,
             isScreenLocked: state.isScreenLocked,
             snoozeSystemImage: state.controls.snoozeSystemImage,
             actions: actions,
@@ -359,6 +361,7 @@ struct RootHomeView: View {
 
     private func reloadCalmActivity() {
         calmActivityItems = CalmHomeActivityItem.load(coreDataManager: coreDataManager)
+        calmWeek = CalmDaySummary.load(coreDataManager: coreDataManager)
     }
 
     /// Keeps the established iPhone Clock Mode hierarchy isolated while giving iPad a horizontal,

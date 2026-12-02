@@ -1173,4 +1173,5 @@ struct RootHomeActions {
     var showAIDStatus: () -> Void = {}
     var showBluetooth: () -> Void = {}
     var showTreatments: () -> Void = {}
+    var showStatistics: () -> Void = {}
 }

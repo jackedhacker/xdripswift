@@ -1,3 +1,5 @@
+import Foundation
+
 enum ConstantsNotifications {
     
     /// identifiers for alert notifications
@@ -14,6 +16,10 @@ enum ConstantsNotifications {
         static let missedReadingAlert = "missedReadingAlert"
         /// battery low
         static let batteryLow = "batteryLow"
+        // Family-specific identifiers prevent one Dexcom family's notification from replacing the
+        // other while collectors are being changed or saved alert state is being restored.
+        static let dexcomG5BatteryLow = "dexcomG5BatteryLow"
+        static let dexcomG7BatteryLow = "dexcomG7BatteryLow"
         /// fast drop
         static let fastDropAlert = "fastDropAlert"
         /// fast rise
@@ -22,12 +28,17 @@ enum ConstantsNotifications {
         static let phoneBatteryLow = "phoneBatteryLow"
         /// predictive low
         static let predictiveLowAlert = "predictiveLowAlert"
+        /// not looping
+        static let notLoopingAlert = "notLoopingAlert"
+        /// manufacturer-reported terminal sensor or transmitter failure
+        static let sensorTransmitterFailure = "sensorTransmitterFailure"
     }
     
     /// identifiers for calibration requests
     enum NotificationIdentifiersForCalibration {
         /// for initial calibration
         static let initialCalibrationRequest = "initialCalibrationRequest"
+        static let dexcomG6InitialCalibrationRequest = "dexcomG6InitialCalibrationRequest"
         /// subsequent calibration request
         static let subsequentCalibrationRequest = "subsequentCalibrationRequest"
     }
@@ -35,6 +46,13 @@ enum ConstantsNotifications {
     enum NotificationIdentifierForBgReading {
         /// bgreading notification
         static let bgReadingNotificationRequest = "bgReadingNotificationRequest"
+    }
+    
+    static let osAidSharingDidChange = Notification.Name("osAidSharingDidChange")
+
+    enum NotificationIdentifierForBgPostProcessing {
+        /// bg post processing update notification
+        static let bgPostProcessingDidUpdate = "bgPostProcessingDidUpdate"
     }
     
     enum NotificationIdentifierForSensorNotDetected {

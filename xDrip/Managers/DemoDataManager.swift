@@ -3,13 +3,18 @@ import Foundation
 /// Generates realistic CGM demo data for UI testing and chart previews
 enum DemoDataManager {
 
-    private static var cachedValues: [Double]?
-    private static var cachedDates: [Date]?
-    private static var cacheGeneratedAt: Date?
+    // Accessed from several chart operation queues, so all cache access is guarded by `lock`.
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var cachedValues: [Double]?
+    nonisolated(unsafe) private static var cachedDates: [Date]?
+    nonisolated(unsafe) private static var cacheGeneratedAt: Date?
 
     /// Returns 90 days of realistic glucose readings at 5-minute intervals.
     /// Data is cached in memory and regenerated if >1 hour old.
     static func getDemoData() -> (values: [Double], dates: [Date]) {
+        lock.lock()
+        defer { lock.unlock() }
+
         if let values = cachedValues, let dates = cachedDates,
            let generated = cacheGeneratedAt, Date().timeIntervalSince(generated) < 3600 {
             return (values, dates)
@@ -22,6 +27,9 @@ enum DemoDataManager {
     }
 
     static func invalidateCache() {
+        lock.lock()
+        defer { lock.unlock() }
+
         cachedValues = nil
         cachedDates = nil
         cacheGeneratedAt = nil

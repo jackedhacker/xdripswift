@@ -15,6 +15,40 @@ class AlertEntriesAccessor {
     
     init(coreDataManager: CoreDataManager) {
         self.coreDataManager = coreDataManager
+        AlertEntriesAccessor.migrateForkPredictiveLowRawValueIfNeeded(coreDataManager: coreDataManager)
+    }
+
+    // MARK: - fork migration
+
+    private static let forkPredictiveLowMigrationKey = "forkPredictiveLowRawValueMigratedTo16"
+
+    /// Before the merge with upstream 7.x this fork stored the predictive low alert with alertkind rawValue 10.
+    /// Upstream now uses 10 for `notlooping`, so predictive low moved to 16. Move any stored AlertEntry and
+    /// SnoozeParameters rows from 10 to 16 exactly once, before any default rows for 10 can be created.
+    static func migrateForkPredictiveLowRawValueIfNeeded(coreDataManager: CoreDataManager) {
+        guard !UserDefaults.standard.bool(forKey: forkPredictiveLowMigrationKey) else { return }
+
+        let context = coreDataManager.mainManagedObjectContext
+        context.performAndWait {
+            let oldRawValue: Int16 = 10
+            let newRawValue = Int16(AlertKind.predictivelow.rawValue)
+
+            let alertEntriesRequest: NSFetchRequest<AlertEntry> = AlertEntry.fetchRequest()
+            alertEntriesRequest.predicate = NSPredicate(format: "alertkind = %i", Int32(oldRawValue))
+            let snoozeRequest: NSFetchRequest<SnoozeParameters> = SnoozeParameters.fetchRequest()
+            snoozeRequest.predicate = NSPredicate(format: "alertKind = %i", Int32(oldRawValue))
+
+            do {
+                let alertEntries = try context.fetch(alertEntriesRequest)
+                let snoozeParameters = try context.fetch(snoozeRequest)
+                alertEntries.forEach { $0.alertkind = newRawValue }
+                snoozeParameters.forEach { $0.alertKind = newRawValue }
+                if context.hasChanges { try context.save() }
+                UserDefaults.standard.set(true, forKey: forkPredictiveLowMigrationKey)
+            } catch {
+                // leave the flag unset so the migration is retried on the next launch
+            }
+        }
     }
 
     // MARK: - functions
@@ -44,7 +78,7 @@ class AlertEntriesAccessor {
         }
         
         guard let current = currentEntry else {
-            // No entries exist (unexpected); return first if any, else nils or assert.
+            // No entries exist (unexpected). Return first if any, else nils or assert.
             return (alertEntries.first!, alertEntries.dropFirst().first)
         }
         
@@ -111,7 +145,7 @@ class AlertEntriesAccessor {
                     }
                     if !entryFound {
                         // there's no entry found for alertKindInCases, create one and save it in coredata
-                        let newAlertEntry = AlertEntry(isDisabled: false, value: alertKindInCases.defaultAlertValue(), triggerValue: alertKindInCases.defaultAlertTriggerValue(), alertKind: alertKindInCases, start: 0, alertType: alertTypesAccessor.getDefaultAlertType(), nsManagedObjectContext: coreDataManager.mainManagedObjectContext)
+                        let newAlertEntry = AlertEntry(isDisabled: alertKindInCases.defaultIsDisabled(), value: alertKindInCases.defaultAlertValue(), triggerValue: alertKindInCases.defaultAlertTriggerValue(), alertKind: alertKindInCases, start: 0, alertType: alertTypesAccessor.getDefaultAlertType(), nsManagedObjectContext: coreDataManager.mainManagedObjectContext)
                         
                         // insert it at location 0, because it has a start 0, to keep it sorted correctly, at least per alertkind
                         alertEntries.insert(newAlertEntry, at: 0)

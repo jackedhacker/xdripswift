@@ -8,5 +8,11 @@
 	<string>$(MAIN_APP_BUNDLE_IDENTIFIER)</string>
 	<key>WKApplicationSupportsAlwaysOnDisplay</key>
 	<true/>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Connect directly to your glucose transmitter using Direct to Watch.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>bluetooth-central</string>
+	</array>
 </dict>
 </plist>

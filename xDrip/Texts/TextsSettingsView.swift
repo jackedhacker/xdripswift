@@ -438,6 +438,10 @@ class Texts_SettingsView {
         return NSLocalizedString("settingsviews_demoModeEnabled", tableName: filename, bundle: Bundle.main, value: "Demo Mode (Test Data)", comment: "home screen settings, enables 90 days of generated test data for UI testing")
     }()
 
+    static let useClassicHomeLayout: String = {
+        return NSLocalizedString("settingsviews_useClassicHomeLayout", tableName: filename, bundle: Bundle.main, value: "Classic Home Layout", comment: "home screen settings, switches back from the calm card layout to the original dense home screen")
+    }()
+
     static let labelUrgentHighValue: String = {
         return NSLocalizedString("settingsviews_urgentHighValue", tableName: filename, bundle: Bundle.main, value: "Urgent High Value", comment: "home screen settings, urgent high value")
     }()

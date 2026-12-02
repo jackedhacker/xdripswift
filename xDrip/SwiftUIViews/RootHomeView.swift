@@ -85,6 +85,8 @@ struct RootHomeView: View {
     @AppStorage(UserDefaults.Key.enableSmoothing.rawValue) private var enableSmoothing = false
     @AppStorage(UserDefaults.Key.automaticBasalRenderingStyle.rawValue) private var automaticBasalRenderingStyleRawValue = AutomaticBasalRenderingStyle.deliveredDoses.rawValue
     @AppStorage(UserDefaults.Key.demoModeEnabled.rawValue) private var demoModeEnabled = false
+    @AppStorage(UserDefaults.Key.useClassicHomeLayout.rawValue) private var useClassicHomeLayout = false
+    @State private var calmActivityItems: [CalmHomeActivityItem] = []
 
     private let actions: RootHomeActions
     private let chartRefreshTimer = Timer.publish(every: ConstantsHomeView.updateHomeViewIntervalInSeconds, on: .main, in: .common).autoconnect()
@@ -299,9 +301,64 @@ struct RootHomeView: View {
                     applyIPadChartRange(for: newSize)
                 }
             }
-        } else {
+        } else if useClassicHomeLayout {
             phoneContent()
+        } else {
+            calmPhoneContent()
         }
+    }
+
+    /// Fork: card-based iPhone layout. Uses the same state and chart data as `phoneContent()`.
+    private func calmPhoneContent() -> some View {
+        let loop = loopDisplayState
+        return CalmHomeView(
+            glucose: glucoseDisplayState,
+            chartState: visibleChartState,
+            selectedRange: $selectedRange,
+            statistics: state.statistics,
+            statisticsDays: state.controls.statisticsDays,
+            showsStatistics: state.visibility.showsStatistics,
+            sensor: state.sensor,
+            showsSensor: state.visibility.showsSensor,
+            dataSourceTitle: state.visibility.showsDataSource ? state.dataSource.title : "",
+            activity: calmActivityItems,
+            isScreenLocked: state.isScreenLocked,
+            snoozeSystemImage: state.controls.snoozeSystemImage,
+            actions: actions,
+            addEntry: actions.showTreatments,
+            banner: {
+                if let issue = sensorHealthIssueManager.visibleIssue {
+                    SensorHealthBannerView(
+                        issue: issue,
+                        action: {
+                            switch issue.destination {
+                            case .sensorManagement:
+                                actions.showSensorManagement()
+                            case .bluetoothPeripheral:
+                                actions.showBluetooth()
+                            }
+                        },
+                        dismiss: sensorHealthIssueManager.dismissVisibleIssue
+                    )
+                    .colorScheme(.dark)
+                }
+            },
+            therapy: {
+                if showsTherapyRow(loop) {
+                    RootHomeLoopView(state: loop, actions: actions)
+                        .padding(12)
+                        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(CalmHomePalette.hero))
+                        .colorScheme(.dark)
+                }
+            }
+        )
+        .onAppear(perform: reloadCalmActivity)
+        .onChange(of: state.chartRevision) { _ in reloadCalmActivity() }
+        .animation(.easeOut(duration: 0.22), value: sensorHealthIssueManager.visibleIssue?.id)
+    }
+
+    private func reloadCalmActivity() {
+        calmActivityItems = CalmHomeActivityItem.load(coreDataManager: coreDataManager)
     }
 
     /// Keeps the established iPhone Clock Mode hierarchy isolated while giving iPad a horizontal,

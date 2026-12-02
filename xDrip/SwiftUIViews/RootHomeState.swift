@@ -1172,4 +1172,5 @@ struct RootHomeActions {
     var hideFollowerUrl: () -> Void = {}
     var showAIDStatus: () -> Void = {}
     var showBluetooth: () -> Void = {}
+    var showTreatments: () -> Void = {}
 }

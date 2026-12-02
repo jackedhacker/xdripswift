@@ -1,0 +1,751 @@
+//
+//  CalmHomeView.swift
+//  xdrip
+//
+//  Fork: a calmer, card-based iPhone home layout. It reuses the classic home screen's state
+//  (glucose, chart data, statistics, sensor) and only changes presentation. The classic layout
+//  stays available via Settings > Home Screen > "Calm Home Layout".
+//
+
+import Charts
+import SwiftUI
+
+// MARK: - Palette
+
+enum CalmHomePalette {
+    static let background = Color(red: 0.965, green: 0.965, blue: 0.945)
+    static let card = Color.white
+    static let ink = Color(red: 0.11, green: 0.19, blue: 0.17)
+    static let secondaryInk = Color(red: 0.37, green: 0.43, blue: 0.40)
+    static let hero = Color(red: 0.13, green: 0.23, blue: 0.20)
+    static let heroSecondary = Color(red: 0.80, green: 0.87, blue: 0.80)
+    static let heroLines = Color(red: 0.45, green: 0.58, blue: 0.50)
+    static let steadyPill = Color(red: 0.85, green: 0.91, blue: 0.68)
+    static let lowPill = Color(red: 0.98, green: 0.72, blue: 0.66)
+    static let highPill = Color(red: 0.98, green: 0.84, blue: 0.58)
+    static let line = Color(red: 0.27, green: 0.47, blue: 0.36)
+    static let band = Color(red: 0.91, green: 0.94, blue: 0.87)
+    static let guide = Color(red: 0.70, green: 0.75, blue: 0.70)
+    static let sageTile = Color(red: 0.90, green: 0.92, blue: 0.86)
+    static let sandTile = Color(red: 0.94, green: 0.92, blue: 0.87)
+    static let segmentTrack = Color(red: 0.93, green: 0.94, blue: 0.91)
+    static let border = Color.black.opacity(0.08)
+    static let low = Color(red: 0.78, green: 0.30, blue: 0.24)
+    static let high = Color(red: 0.80, green: 0.52, blue: 0.12)
+}
+
+// MARK: - Activity items
+
+/// One row in the activity log, built from a treatment entry.
+struct CalmHomeActivityItem: Identifiable {
+    let id: String
+    let date: Date
+    let title: String
+    let subtitle: String
+    let systemImage: String
+
+    /// Loads the most recent user-visible treatments. Automatic basal and temp basal rows are
+    /// skipped because they would flood the log for loop users.
+    static func load(coreDataManager: CoreDataManager, limit: Int = 5) -> [CalmHomeActivityItem] {
+        let accessor = TreatmentEntryAccessor(coreDataManager: coreDataManager)
+        let entries = accessor.getLatestTreatments(limit: 60, howOld: 60 * 60 * 48)
+
+        return entries
+            .filter { !$0.treatmentdeleted && $0.treatmentType != .Basal && $0.treatmentType != .AutomaticBasal }
+            .prefix(limit)
+            .map { entry in
+                CalmHomeActivityItem(
+                    id: entry.id,
+                    date: entry.date,
+                    title: entry.treatmentType.asString(),
+                    subtitle: makeSubtitle(for: entry),
+                    systemImage: makeSystemImage(for: entry.treatmentType)
+                )
+            }
+    }
+
+    private static func makeSubtitle(for entry: TreatmentEntry) -> String {
+        let notes = entry.notes?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+
+        switch entry.treatmentType {
+        case .Note, .SiteChange, .SensorStart, .PumpBatteryChange:
+            return notes
+        default:
+            let value = entry.value.formatted(.number.precision(.fractionLength(0...2)))
+            let amount = "\(value) \(entry.treatmentType.unit())".trimmingCharacters(in: .whitespaces)
+            return notes.isEmpty ? amount : "\(amount) · \(notes)"
+        }
+    }
+
+    private static func makeSystemImage(for type: TreatmentType) -> String {
+        switch type {
+        case .Insulin, .BasalInjection:
+            return "syringe"
+        case .Carbs:
+            return "fork.knife"
+        case .Exercise:
+            return "figure.walk"
+        case .BgCheck:
+            return "drop"
+        case .SiteChange:
+            return "bandage"
+        case .SensorStart:
+            return "sensor.tag.radiowaves.forward"
+        case .PumpBatteryChange:
+            return "battery.100"
+        case .Note:
+            return "note.text"
+        case .Basal, .AutomaticBasal:
+            return "waveform.path"
+        }
+    }
+}
+
+// MARK: - Home view
+
+struct CalmHomeView<Banner: View, Therapy: View>: View {
+
+    let glucose: RootHomeGlucoseState
+    let chartState: GlucoseChartState
+    @Binding var selectedRange: RootHomeChartRange
+    let statistics: RootHomeStatisticsState
+    let statisticsDays: Int
+    let showsStatistics: Bool
+    let sensor: RootHomeSensorState
+    let showsSensor: Bool
+    let dataSourceTitle: String
+    let activity: [CalmHomeActivityItem]
+    let isScreenLocked: Bool
+    let snoozeSystemImage: String
+    let actions: RootHomeActions
+    let addEntry: () -> Void
+    @ViewBuilder let banner: () -> Banner
+    @ViewBuilder let therapy: () -> Therapy
+
+    private let isMgDl = UserDefaults.standard.bloodGlucoseUnitIsMgDl
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                header
+                titleBlock
+                banner()
+                heroCard
+                therapy()
+                trendCard
+                if showsStatistics { statTiles }
+                if showsSensor && !sensor.title.isEmpty { sensorCard }
+                activityLog
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 8)
+            .padding(.bottom, 32)
+        }
+        .scrollIndicators(.hidden)
+        .background(CalmHomePalette.background.ignoresSafeArea())
+        .environment(\.colorScheme, .light)
+    }
+
+    // MARK: Header
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(CalmHomePalette.hero)
+                .frame(width: 34, height: 34)
+                .overlay(
+                    Image(systemName: "water.waves")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(CalmHomePalette.steadyPill)
+                )
+            Text("xDrip")
+                .font(.system(size: 24, weight: .bold, design: .rounded))
+                .foregroundStyle(CalmHomePalette.ink)
+
+            Spacer()
+
+            pillButton(systemImage: snoozeSystemImage, label: Texts_HomeView.snoozeButton, action: actions.showSnooze)
+            pillButton(systemImage: isScreenLocked ? "lock.fill" : "lock", label: isScreenLocked ? Texts_HomeView.unlockButton : Texts_HomeView.lockButton, action: actions.toggleScreenLock)
+
+            Menu {
+                Button { actions.showBgReadings() } label: { Label("BG Readings", systemImage: "drop") }
+                Button { actions.showSensorManagement() } label: { Label("Sensor", systemImage: "sensor.tag.radiowaves.forward") }
+                Button { actions.showCalibration() } label: { Label(Texts_HomeView.calibrationButton, systemImage: "scope") }
+                Button { actions.showBgAdjustments() } label: { Label("BG Adjustments", systemImage: "dial.medium") }
+                Button { actions.keepScreenAwake() } label: { Label("Keep Screen Awake", systemImage: "sun.max") }
+                Button { actions.showHideItems() } label: { Label(Texts_HomeView.showHideItemsTitle, systemImage: "slider.horizontal.3") }
+            } label: {
+                pillLabel(systemImage: "ellipsis")
+            }
+            .accessibilityLabel("More")
+        }
+    }
+
+    private func pillButton(systemImage: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { pillLabel(systemImage: systemImage) }
+            .buttonStyle(.plain)
+            .accessibilityLabel(label)
+    }
+
+    private func pillLabel(systemImage: String) -> some View {
+        Image(systemName: systemImage)
+            .font(.system(size: 15, weight: .medium))
+            .foregroundStyle(CalmHomePalette.ink)
+            .frame(width: 38, height: 38)
+            .background(Circle().strokeBorder(CalmHomePalette.border, lineWidth: 1))
+            .contentShape(Circle())
+    }
+
+    private var titleBlock: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(Date.now.formatted(.dateTime.weekday(.wide).month(.wide).day()).uppercased())
+                .font(.system(size: 13, weight: .semibold))
+                .kerning(1.6)
+                .foregroundStyle(CalmHomePalette.secondaryInk)
+            Text("Your glucose")
+                .font(.system(size: 38, weight: .regular, design: .serif))
+                .foregroundStyle(CalmHomePalette.ink)
+        }
+    }
+
+    // MARK: Hero
+
+    private var reading: CalmReading {
+        CalmReading(valueText: glucose.valueText, isMgDl: isMgDl)
+    }
+
+    private var heroCard: some View {
+        let reading = reading
+        return ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .fill(CalmHomePalette.hero)
+
+            CalmWaves()
+                .stroke(CalmHomePalette.heroLines.opacity(0.55), lineWidth: 1)
+                .frame(width: 150)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text("LATEST READING")
+                    .font(.system(size: 13, weight: .semibold))
+                    .kerning(1.6)
+                    .foregroundStyle(CalmHomePalette.heroSecondary)
+
+                HStack(alignment: .lastTextBaseline, spacing: 8) {
+                    Text(reading.number)
+                        .font(.system(size: 84, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(.white)
+                        .strikethrough(glucose.valueHasStrikethrough, color: .white.opacity(0.7))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.5)
+                    Text(isMgDl ? Texts_Common.mgdl : Texts_Common.mmol)
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(CalmHomePalette.heroSecondary)
+                }
+
+                HStack(spacing: 10) {
+                    if let trend = reading.trend {
+                        HStack(spacing: 6) {
+                            Text(trend.arrow).font(.system(size: 16, weight: .bold))
+                            Text(trend.word).font(.system(size: 16, weight: .semibold))
+                        }
+                        .foregroundStyle(CalmHomePalette.hero)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(pillColor(for: reading)))
+                    }
+
+                    Text(ageAndDelta)
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(CalmHomePalette.steadyPill)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
+            }
+            .padding(24)
+        }
+        .frame(minHeight: 200)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func pillColor(for reading: CalmReading) -> Color {
+        guard let mgdl = reading.valueInMgDl else { return CalmHomePalette.steadyPill }
+        if mgdl < UserDefaults.standard.lowMarkValue { return CalmHomePalette.lowPill }
+        if mgdl > UserDefaults.standard.highMarkValue { return CalmHomePalette.highPill }
+        return CalmHomePalette.steadyPill
+    }
+
+    private var ageAndDelta: String {
+        var parts: [String] = []
+        let age = [glucose.minutesText, glucose.minutesAgoText].filter { !$0.isEmpty }.joined(separator: " ")
+        if !age.isEmpty { parts.append(age) }
+        if !glucose.deltaText.isEmpty { parts.append(glucose.deltaText) }
+        return parts.joined(separator: " · ")
+    }
+
+    // MARK: Trend card
+
+    private var trendCard: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Glucose trend")
+                    .font(.system(size: 28, weight: .regular, design: .serif))
+                    .foregroundStyle(CalmHomePalette.ink)
+                Spacer()
+                Text(isMgDl ? Texts_Common.mgdl : Texts_Common.mmol)
+                    .font(.system(size: 15))
+                    .foregroundStyle(CalmHomePalette.secondaryInk)
+            }
+
+            rangePicker
+
+            CalmTrendChart(chartState: chartState, isMgDl: isMgDl)
+                .frame(height: 200)
+
+            HStack {
+                Spacer()
+                Text("Touch chart to explore")
+                    .font(.system(size: 13))
+                    .foregroundStyle(CalmHomePalette.secondaryInk)
+            }
+        }
+        .padding(20)
+        .background(
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .fill(CalmHomePalette.card)
+                .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(CalmHomePalette.border, lineWidth: 1))
+        )
+    }
+
+    private var rangePicker: some View {
+        HStack(spacing: 4) {
+            ForEach(RootHomeChartRange.allCases, id: \.self) { range in
+                let isSelected = range == selectedRange
+                Button {
+                    withAnimation(.easeOut(duration: 0.18)) { selectedRange = range }
+                } label: {
+                    Text("\(Int(range.rawValue)) hr")
+                        .font(.system(size: 15, weight: isSelected ? .semibold : .regular))
+                        .foregroundStyle(CalmHomePalette.ink)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 9)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(isSelected ? Color.white : Color.clear)
+                                .shadow(color: .black.opacity(isSelected ? 0.08 : 0), radius: 3, y: 1)
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(4)
+        .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(CalmHomePalette.segmentTrack))
+    }
+
+    // MARK: Stats
+
+    private var statTiles: some View {
+        HStack(spacing: 12) {
+            statTile(title: "Average glucose", value: stripUnit(statistics.average.value), suffix: isMgDl ? Texts_Common.mgdl : Texts_Common.mmol, fill: CalmHomePalette.sageTile)
+            statTile(title: "Time in range", value: statistics.inRange.value, suffix: rangeSuffix, fill: CalmHomePalette.sandTile)
+        }
+        .overlay(alignment: .topTrailing) {
+            Menu {
+                ForEach(RootHomeStatisticsPeriod.options, id: \.self) { days in
+                    Button(RootHomeStatisticsPeriod.title(for: days)) { actions.statisticsDaysChanged(days) }
+                }
+            } label: {
+                Text(RootHomeStatisticsPeriod.title(for: statisticsDays))
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(CalmHomePalette.secondaryInk)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(Color.white.opacity(0.8)))
+            }
+            .offset(y: -12)
+            .padding(.trailing, 8)
+        }
+    }
+
+    private var rangeSuffix: String {
+        let low = statistics.lowLimitText
+        let high = statistics.highLimitText
+        guard !low.isEmpty, !high.isEmpty else { return "" }
+        return "· \(stripUnit(low))–\(stripUnit(high))"
+    }
+
+    /// Statistics values may carry the unit already; the tile shows it separately.
+    private func stripUnit(_ text: String) -> String {
+        text.replacingOccurrences(of: Texts_Common.mgdl, with: "")
+            .replacingOccurrences(of: Texts_Common.mmol, with: "")
+            .trimmingCharacters(in: .whitespaces)
+    }
+
+    private func statTile(title: String, value: String, suffix: String, fill: Color) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.system(size: 15))
+                .foregroundStyle(CalmHomePalette.ink.opacity(0.85))
+            HStack(alignment: .lastTextBaseline, spacing: 4) {
+                Text(value)
+                    .font(.system(size: 30, weight: .semibold, design: .rounded))
+                    .foregroundStyle(CalmHomePalette.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                Text(suffix)
+                    .font(.system(size: 14))
+                    .foregroundStyle(CalmHomePalette.ink.opacity(0.8))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(18)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(fill))
+        .contentShape(Rectangle())
+        .onTapGesture(perform: actions.cycleStatisticsType)
+    }
+
+    // MARK: Sensor
+
+    private var sensorCard: some View {
+        Button(action: actions.showSensorManagement) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Image(systemName: "sensor.tag.radiowaves.forward")
+                        .foregroundStyle(CalmHomePalette.line)
+                    Text(sensor.title)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(CalmHomePalette.ink)
+                        .lineLimit(1)
+                    Spacer()
+                    Text([sensor.currentAge, sensor.maxAge].filter { !$0.isEmpty }.joined(separator: " / "))
+                        .font(.system(size: 14))
+                        .monospacedDigit()
+                        .foregroundStyle(CalmHomePalette.secondaryInk)
+                }
+                GeometryReader { proxy in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(CalmHomePalette.segmentTrack)
+                        Capsule().fill(CalmHomePalette.line)
+                            .frame(width: proxy.size.width * min(max(sensor.progress, 0), 1))
+                    }
+                }
+                .frame(height: 6)
+                if !dataSourceTitle.isEmpty {
+                    Text(dataSourceTitle)
+                        .font(.system(size: 13))
+                        .foregroundStyle(CalmHomePalette.secondaryInk)
+                        .lineLimit(1)
+                }
+            }
+            .padding(18)
+            .background(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(CalmHomePalette.card)
+                    .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(CalmHomePalette.border, lineWidth: 1))
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: Activity
+
+    private var activityLog: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("Activity log")
+                    .font(.system(size: 28, weight: .regular, design: .serif))
+                    .foregroundStyle(CalmHomePalette.ink)
+                Spacer()
+                Button(action: addEntry) {
+                    Label("Add entry", systemImage: "plus")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(CalmHomePalette.ink)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .background(Capsule().strokeBorder(CalmHomePalette.border, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.bottom, 8)
+
+            if activity.isEmpty {
+                Text("Nothing logged in the last 48 hours.")
+                    .font(.system(size: 15))
+                    .foregroundStyle(CalmHomePalette.secondaryInk)
+                    .padding(.vertical, 12)
+            } else {
+                ForEach(activity) { item in
+                    activityRow(item)
+                    if item.id != activity.last?.id {
+                        Divider().overlay(CalmHomePalette.border)
+                    }
+                }
+            }
+        }
+        .padding(.top, 6)
+    }
+
+    private func activityRow(_ item: CalmHomeActivityItem) -> some View {
+        HStack(spacing: 14) {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(CalmHomePalette.sageTile)
+                .frame(width: 50, height: 50)
+                .overlay(Image(systemName: item.systemImage).font(.system(size: 19)).foregroundStyle(CalmHomePalette.ink))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.title)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(CalmHomePalette.ink)
+                if !item.subtitle.isEmpty {
+                    Text(item.subtitle)
+                        .font(.system(size: 15))
+                        .foregroundStyle(CalmHomePalette.secondaryInk)
+                        .lineLimit(1)
+                }
+            }
+            Spacer()
+            Text(activityTime(item.date))
+                .font(.system(size: 15))
+                .foregroundStyle(CalmHomePalette.secondaryInk)
+        }
+        .padding(.vertical, 10)
+    }
+
+    private func activityTime(_ date: Date) -> String {
+        Calendar.current.isDateInToday(date)
+            ? date.formatted(date: .omitted, time: .shortened)
+            : date.formatted(.dateTime.month(.abbreviated).day().hour().minute())
+    }
+}
+
+// MARK: - Reading parsing
+
+/// Splits the home screen's formatted value ("112 →") into number and trend.
+struct CalmReading {
+    struct Trend {
+        let arrow: String
+        let word: String
+    }
+
+    let number: String
+    let trend: Trend?
+    let valueInMgDl: Double?
+
+    init(valueText: String, isMgDl: Bool) {
+        let parts = valueText.split(separator: " ", maxSplits: 1).map(String.init)
+        number = parts.first ?? valueText
+
+        if parts.count > 1 {
+            let arrow = parts[1].trimmingCharacters(in: .whitespaces)
+            trend = Trend(arrow: arrow, word: Self.word(for: arrow))
+        } else {
+            trend = nil
+        }
+
+        if let value = Double(number.replacingOccurrences(of: ",", with: ".")) {
+            valueInMgDl = isMgDl ? value : value * ConstantsBloodGlucose.mmollToMgdl
+        } else {
+            valueInMgDl = nil
+        }
+    }
+
+    private static func word(for arrow: String) -> String {
+        switch arrow {
+        case "\u{2191}\u{2191}": return "Rising fast"
+        case "\u{2191}": return "Rising"
+        case "\u{2197}": return "Rising slowly"
+        case "\u{2192}": return "Steady"
+        case "\u{2198}": return "Falling slowly"
+        case "\u{2193}": return "Falling"
+        case "\u{2193}\u{2193}": return "Falling fast"
+        default: return ""
+        }
+    }
+}
+
+// MARK: - Decoration
+
+/// Stacked wavy lines used as the hero card's texture.
+struct CalmWaves: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let count = 14
+        let spacing = rect.width / CGFloat(count)
+        let amplitude = spacing * 1.6
+        for i in 0..<count {
+            let x = CGFloat(i) * spacing + spacing / 2
+            path.move(to: CGPoint(x: x, y: rect.minY - 10))
+            var y = rect.minY - 10
+            var flip = false
+            let step = rect.height / 4
+            while y < rect.maxY + 10 {
+                let next = y + step
+                let control = CGPoint(x: x + (flip ? -amplitude : amplitude), y: y + step / 2)
+                path.addQuadCurve(to: CGPoint(x: x, y: next), control: control)
+                y = next
+                flip.toggle()
+            }
+        }
+        return path
+    }
+}
+
+// MARK: - Trend chart
+
+/// Smooth glucose line inside a shaded target band, with touch-to-explore.
+struct CalmTrendChart: View {
+    let chartState: GlucoseChartState
+    let isMgDl: Bool
+
+    @State private var selectedIndex: Int?
+
+    private struct Point: Identifiable {
+        let id: Int
+        let date: Date
+        let value: Double
+    }
+
+    private var lowMgDl: Double { UserDefaults.standard.lowMarkValue }
+    private var highMgDl: Double { UserDefaults.standard.highMarkValue }
+
+    private func display(_ mgdl: Double) -> Double {
+        isMgDl ? mgdl : mgdl * ConstantsBloodGlucose.mgDlToMmoll
+    }
+
+    private var points: [Point] {
+        zip(chartState.bgReadingDates, chartState.bgReadingValues)
+            .filter { $0.0 >= chartState.startDate && $0.0 <= chartState.endDate && $0.1 > 0 }
+            .sorted { $0.0 < $1.0 }
+            .enumerated()
+            .map { Point(id: $0.offset, date: $0.element.0, value: display($0.element.1)) }
+    }
+
+    var body: some View {
+        let points = points
+        let low = display(lowMgDl)
+        let high = display(highMgDl)
+        let mid = (low + high) / 2
+        let values = points.map(\.value)
+        let padding = isMgDl ? 15.0 : 0.8
+        let yMin = min(low, values.min() ?? low) - padding
+        let yMax = max(high, values.max() ?? high) + padding
+        let selected = selectedIndex.flatMap { index in points.indices.contains(index) ? points[index] : nil }
+
+        Chart {
+            RectangleMark(
+                xStart: .value("Start", chartState.startDate),
+                xEnd: .value("End", chartState.endDate),
+                yStart: .value("Low", low),
+                yEnd: .value("High", high)
+            )
+            .foregroundStyle(CalmHomePalette.band)
+
+            ForEach([low, mid, high], id: \.self) { value in
+                RuleMark(y: .value("Guide", value))
+                    .foregroundStyle(CalmHomePalette.guide)
+                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 4]))
+            }
+
+            ForEach(points) { point in
+                LineMark(x: .value("Time", point.date), y: .value("Glucose", point.value))
+                    .interpolationMethod(.catmullRom)
+                    .foregroundStyle(CalmHomePalette.line)
+                    .lineStyle(StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+            }
+
+            if let last = points.last, selected == nil {
+                PointMark(x: .value("Time", last.date), y: .value("Glucose", last.value))
+                    .symbolSize(90)
+                    .foregroundStyle(CalmHomePalette.hero)
+            }
+
+            if let selected {
+                RuleMark(x: .value("Selected", selected.date))
+                    .foregroundStyle(CalmHomePalette.ink.opacity(0.25))
+                PointMark(x: .value("Time", selected.date), y: .value("Glucose", selected.value))
+                    .symbolSize(110)
+                    .foregroundStyle(color(for: selected.value, low: low, high: high))
+                    .annotation(position: .top, spacing: 8) {
+                        VStack(spacing: 1) {
+                            Text(formatted(selected.value))
+                                .font(.system(size: 15, weight: .semibold))
+                            Text(selected.date.formatted(date: .omitted, time: .shortened))
+                                .font(.system(size: 11))
+                                .foregroundStyle(CalmHomePalette.secondaryInk)
+                        }
+                        .foregroundStyle(CalmHomePalette.ink)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(RoundedRectangle(cornerRadius: 9).fill(Color.white).shadow(color: .black.opacity(0.12), radius: 4, y: 1))
+                    }
+            }
+        }
+        .chartXScale(domain: chartState.startDate...chartState.endDate)
+        .chartYScale(domain: yMin...yMax)
+        .chartYAxis {
+            AxisMarks(position: .trailing, values: [low, mid, high]) { value in
+                AxisValueLabel {
+                    if let v = value.as(Double.self) {
+                        Text(formatted(v)).font(.system(size: 13)).foregroundStyle(CalmHomePalette.secondaryInk)
+                    }
+                }
+            }
+        }
+        .chartXAxis {
+            AxisMarks(values: .automatic(desiredCount: 4)) { _ in
+                AxisValueLabel(format: .dateTime.hour(), collisionResolution: .greedy)
+                    .font(.system(size: 13))
+                    .foregroundStyle(CalmHomePalette.secondaryInk)
+            }
+        }
+        .chartOverlay { proxy in
+            GeometryReader { geometry in
+                Rectangle()
+                    .fill(Color.clear)
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { gesture in
+                                let x = gesture.location.x - geometry[proxy.plotAreaFrame].origin.x
+                                guard let date: Date = proxy.value(atX: x) else { return }
+                                let index = closestIndex(to: date, in: points)
+                                if index != selectedIndex {
+                                    selectedIndex = index
+                                    UISelectionFeedbackGenerator().selectionChanged()
+                                }
+                            }
+                            .onEnded { _ in
+                                withAnimation(.easeOut(duration: 0.2)) { selectedIndex = nil }
+                            }
+                    )
+            }
+        }
+        .overlay {
+            if points.isEmpty {
+                Text("No readings in this period")
+                    .font(.system(size: 14))
+                    .foregroundStyle(CalmHomePalette.secondaryInk)
+            }
+        }
+    }
+
+    private func closestIndex(to date: Date, in points: [Point]) -> Int? {
+        points.min { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }?.id
+    }
+
+    private func color(for value: Double, low: Double, high: Double) -> Color {
+        if value < low { return CalmHomePalette.low }
+        if value > high { return CalmHomePalette.high }
+        return CalmHomePalette.hero
+    }
+
+    private func formatted(_ value: Double) -> String {
+        isMgDl
+            ? value.formatted(.number.precision(.fractionLength(0)))
+            : value.formatted(.number.precision(.fractionLength(1)))
+    }
+}

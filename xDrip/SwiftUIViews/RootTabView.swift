@@ -498,6 +498,9 @@ struct RootTabView: View {
                         showBluetooth: {
                             bluetoothDetailNavigationRequest += 1
                             selectedTab = .bluetooth
+                        },
+                        showTreatments: {
+                            selectedTab = .treatments
                         }
                     )
                     .tag(Tab.home)
@@ -672,6 +675,7 @@ private struct RootHomeTabView: View {
     let snoozeDismissalRequest: Int
     let isLandscape: Bool
     let showBluetooth: () -> Void
+    var showTreatments: () -> Void = {}
 
     // MARK: - View
 
@@ -763,6 +767,7 @@ private struct RootHomeTabView: View {
                 : .aidStatus
         }
         actions.showBluetooth = showBluetooth
+        actions.showTreatments = showTreatments
         actions.toggleScreenLock = { updateScreenLock(using: dependencies, overrideCurrentState: false, nightMode: true) }
         actions.keepScreenAwake = { updateScreenLock(using: dependencies, overrideCurrentState: true, nightMode: false) }
         return actions

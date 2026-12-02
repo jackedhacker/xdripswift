@@ -166,6 +166,8 @@ extension UserDefaults {
         case showMiniChart = "showMiniChart"
         /// demo mode enabled - shows 90 days of generated test data instead of real sensor data
         case demoModeEnabled = "demoModeEnabled"
+        /// Fork: show upstream's original dense home screen instead of the calm card layout.
+        case useClassicHomeLayout = "useClassicHomeLayout"
         /// Anchor basal to the top of the main chart.
         case renderBasalDownwards = "renderBasalDownwards"
         /// hours to show on the mini-chart?
@@ -3421,6 +3423,11 @@ extension UserDefaults {
             set(newValue, forKey: Key.demoModeEnabled.rawValue)
             if !newValue { DemoDataManager.invalidateCache() }
         }
+    }
+
+    var useClassicHomeLayout: Bool {
+        get { return bool(forKey: Key.useClassicHomeLayout.rawValue) }
+        set { set(newValue, forKey: Key.useClassicHomeLayout.rawValue) }
     }
 
     // MARK: - Snooze

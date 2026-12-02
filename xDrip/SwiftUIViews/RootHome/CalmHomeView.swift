@@ -123,19 +123,21 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
     @ViewBuilder let therapy: () -> Therapy
 
     private let isMgDl = UserDefaults.standard.bloodGlucoseUnitIsMgDl
+    @State private var appeared = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                header
-                titleBlock
+                header.calmEntrance(0, appeared)
+                titleBlock.calmEntrance(1, appeared)
                 banner()
-                heroCard
+                heroCard.calmEntrance(2, appeared)
                 therapy()
-                trendCard
-                if showsStatistics { statTiles }
-                if showsSensor && !sensor.title.isEmpty { sensorCard }
-                activityLog
+                trendCard.calmEntrance(3, appeared)
+                if showsStatistics { statTiles.calmEntrance(4, appeared) }
+                if showsSensor && !sensor.title.isEmpty { sensorCard.calmEntrance(5, appeared) }
+                activityLog.calmEntrance(6, appeared)
             }
             .padding(.horizontal, 20)
             .padding(.top, 8)
@@ -144,6 +146,7 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
         .scrollIndicators(.hidden)
         .background(CalmHomePalette.background.ignoresSafeArea())
         .environment(\.colorScheme, .light)
+        .onAppear { appeared = true }
     }
 
     // MARK: Header
@@ -218,10 +221,13 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
         let reading = reading
         return ZStack(alignment: .topLeading) {
             RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .fill(CalmHomePalette.hero)
+                .fill(heroGradient(for: reading))
+                .animation(.easeInOut(duration: 0.8), value: rangeState(for: reading))
 
-            CalmWaves()
-                .stroke(CalmHomePalette.heroLines.opacity(0.55), lineWidth: 1)
+            TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: reduceMotion)) { context in
+                CalmWaves(phase: reduceMotion ? 0 : context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 8) / 8)
+                    .stroke(CalmHomePalette.heroLines.opacity(0.55), lineWidth: 1)
+            }
                 .frame(width: 150)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
                 .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
@@ -234,6 +240,8 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
 
                 HStack(alignment: .lastTextBaseline, spacing: 8) {
                     Text(reading.number)
+                        .calmNumericTransition()
+                        .animation(.spring(response: 0.5, dampingFraction: 0.8), value: reading.number)
                         .font(.system(size: 84, weight: .semibold, design: .rounded))
                         .monospacedDigit()
                         .foregroundStyle(.white)
@@ -268,6 +276,29 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
         }
         .frame(minHeight: 200)
         .accessibilityElement(children: .combine)
+    }
+
+    private enum RangeState { case low, inRange, high }
+
+    private func rangeState(for reading: CalmReading) -> RangeState {
+        guard let mgdl = reading.valueInMgDl else { return .inRange }
+        if mgdl < UserDefaults.standard.lowMarkValue { return .low }
+        if mgdl > UserDefaults.standard.highMarkValue { return .high }
+        return .inRange
+    }
+
+    /// The hero card shifts from deep green toward warm tones when out of range.
+    private func heroGradient(for reading: CalmReading) -> LinearGradient {
+        let colors: [Color]
+        switch rangeState(for: reading) {
+        case .inRange:
+            colors = [Color(red: 0.16, green: 0.29, blue: 0.24), CalmHomePalette.hero]
+        case .high:
+            colors = [Color(red: 0.45, green: 0.31, blue: 0.12), Color(red: 0.24, green: 0.20, blue: 0.12)]
+        case .low:
+            colors = [Color(red: 0.52, green: 0.20, blue: 0.17), Color(red: 0.28, green: 0.12, blue: 0.12)]
+        }
+        return LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
     }
 
     private func pillColor(for reading: CalmReading) -> Color {
@@ -571,6 +602,14 @@ struct CalmReading {
 
 /// Stacked wavy lines used as the hero card's texture.
 struct CalmWaves: Shape {
+    /// 0...1, scrolls the waves vertically by one full period for a slow drift.
+    var phase: Double = 0
+
+    var animatableData: Double {
+        get { phase }
+        set { phase = newValue }
+    }
+
     func path(in rect: CGRect) -> Path {
         var path = Path()
         let count = 14
@@ -578,8 +617,10 @@ struct CalmWaves: Shape {
         let amplitude = spacing * 1.6
         for i in 0..<count {
             let x = CGFloat(i) * spacing + spacing / 2
-            path.move(to: CGPoint(x: x, y: rect.minY - 10))
-            var y = rect.minY - 10
+            let period = rect.height / 2
+            let start = rect.minY - period - 10 + CGFloat(phase) * period
+            path.move(to: CGPoint(x: x, y: start))
+            var y = start
             var flip = false
             let step = rect.height / 4
             while y < rect.maxY + 10 {
@@ -651,6 +692,22 @@ struct CalmTrendChart: View {
             }
 
             ForEach(points) { point in
+                AreaMark(
+                    x: .value("Time", point.date),
+                    yStart: .value("Base", yMin),
+                    yEnd: .value("Glucose", point.value)
+                )
+                .interpolationMethod(.catmullRom)
+                .foregroundStyle(
+                    LinearGradient(
+                        colors: [CalmHomePalette.line.opacity(0.28), CalmHomePalette.line.opacity(0.0)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+            }
+
+            ForEach(points) { point in
                 LineMark(x: .value("Time", point.date), y: .value("Glucose", point.value))
                     .interpolationMethod(.catmullRom)
                     .foregroundStyle(CalmHomePalette.line)
@@ -661,6 +718,7 @@ struct CalmTrendChart: View {
                 PointMark(x: .value("Time", last.date), y: .value("Glucose", last.value))
                     .symbolSize(90)
                     .foregroundStyle(CalmHomePalette.hero)
+                    .annotation(position: .overlay) { CalmPulse() }
             }
 
             if let selected {
@@ -747,5 +805,45 @@ struct CalmTrendChart: View {
         isMgDl
             ? value.formatted(.number.precision(.fractionLength(0)))
             : value.formatted(.number.precision(.fractionLength(1)))
+    }
+}
+
+// MARK: - Motion helpers
+
+/// Soft expanding ring behind the latest reading.
+struct CalmPulse: View {
+    @State private var animate = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Circle()
+            .stroke(CalmHomePalette.line, lineWidth: 2)
+            .frame(width: 12, height: 12)
+            .scaleEffect(animate ? 2.6 : 1)
+            .opacity(animate ? 0 : 0.7)
+            .onAppear {
+                guard !reduceMotion else { return }
+                withAnimation(.easeOut(duration: 1.8).repeatForever(autoreverses: false)) { animate = true }
+            }
+            .allowsHitTesting(false)
+    }
+}
+
+private extension View {
+    /// Fades and lifts a section into place, staggered by index.
+    func calmEntrance(_ index: Int, _ appeared: Bool) -> some View {
+        self
+            .opacity(appeared ? 1 : 0)
+            .offset(y: appeared ? 0 : 14)
+            .animation(.spring(response: 0.55, dampingFraction: 0.85).delay(Double(index) * 0.05), value: appeared)
+    }
+
+    @ViewBuilder
+    func calmNumericTransition() -> some View {
+        if #available(iOS 17.0, *) {
+            self.contentTransition(.numericText())
+        } else {
+            self
+        }
     }
 }

@@ -36,10 +36,32 @@ extension XDripWatchComplication.Entry {
         var bgUnitString: String
         var bgValueInMgDl: Double?
         var bgReadingDate: Date?
+
+        /// the moment this state is rendered for. The provider creates future timeline entries with later
+        /// reference dates so the complication ages and goes stale on its own, without waiting for the phone.
+        var referenceDate: Date = .now
+
         var hasRecentReading: Bool {
             guard let bgReadingDate else { return false }
 
-            return bgReadingDate > Date().addingTimeInterval(-60 * 20)
+            return bgReadingDate > referenceDate.addingTimeInterval(-60 * 20)
+        }
+
+        /// whole minutes since the latest reading, relative to `referenceDate`
+        var readingAgeInMinutes: Int? {
+            bgReadingDate.map { max(0, Int(referenceDate.timeIntervalSince($0) / 60)) }
+        }
+
+        /// two missed readings: still shown, but greyed and struck through so it is never mistaken for current
+        var isStale: Bool {
+            hasRecentReading && (readingAgeInMinutes ?? 0) >= ConstantsWatchComplication.staleAfterMinutes
+        }
+
+        /// compact reading age, e.g. "now" or "4m". Empty when there is no recent reading.
+        func readingAgeString() -> String {
+            guard hasRecentReading, let minutes = readingAgeInMinutes else { return "" }
+
+            return minutes == 0 ? "now" : "\(minutes)m"
         }
                 
         init(bgReadingValues: [Double]? = nil, bgReadingDates: [Date]? = nil, isMgDl: Bool? = true, slopeOrdinal: Int? = 0, deltaValueInUserUnit: Double? = nil, urgentLowLimitInMgDl: Double? = 60, lowLimitInMgDl: Double? = 80, highLimitInMgDl: Double? = 180, urgentHighLimitInMgDl: Double? = 250, keepAliveIsDisabled: Bool? = false) {
@@ -102,6 +124,10 @@ extension XDripWatchComplication.Entry {
         /// Blood glucose color dependant on the user defined limit values
         /// - Returns: a Color either red, yellow or green
         func bgTextColor() -> Color {
+            if isStale {
+                return .gray
+            }
+
             if let bgValueInMgDl = bgValueInMgDl, hasRecentReading {
                 if bgValueInMgDl >= urgentHighLimitInMgDl || bgValueInMgDl <= urgentLowLimitInMgDl {
                     return .red

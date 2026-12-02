@@ -17,11 +17,18 @@ extension XDripWatchComplication {
         @Environment(\.widgetFamily) private var widgetFamily
         
         var entry: Entry
-        
+
+        /// fork: true for the large-number complication
+        var largeValueStyle: Bool = false
+
         var body: some View {
             switch widgetFamily {
             case .accessoryRectangular:
-                accessoryRectangularView
+                if largeValueStyle {
+                    accessoryRectangularLargeView
+                } else {
+                    accessoryRectangularView
+                }
             case .accessoryCircular:
                 accessoryCircularView
             case .accessoryCorner:

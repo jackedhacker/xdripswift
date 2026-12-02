@@ -19,6 +19,7 @@ extension XDripWatchComplication.EntryView {
                     HStack(alignment: .center, spacing: 4) {
                         Text("\(entry.widgetState.bgValueStringInUserChosenUnit())\(entry.widgetState.trendArrow()) ")
                             .font(.system(size: entry.widgetState.isSmallScreen() ? 20 : 24)).bold()
+                            .strikethrough(entry.widgetState.isStale)
                             .foregroundStyle(entry.widgetState.bgTextColor())
 
                         Text(entry.widgetState.deltaChangeStringInUserChosenUnit())
@@ -29,9 +30,10 @@ extension XDripWatchComplication.EntryView {
 
                     Spacer()
 
-                    Text("\(entry.widgetState.bgReadingDate?.formatted(date: .omitted, time: .shortened) ?? "--:--")")
+                    // fork: reading age ("4m") instead of the reading's clock time; the face already shows the time
+                    Text(entry.widgetState.readingAgeString())
                         .font(.system(size: entry.widgetState.isSmallScreen() ? 15 : 17))
-                        .foregroundStyle(.colorPrimary)
+                        .foregroundStyle(entry.widgetState.isStale ? .orange : .colorPrimary)
                         .minimumScaleFactor(0.2)
                 }
                 .padding(0)
@@ -49,6 +51,47 @@ extension XDripWatchComplication.EntryView {
                     .padding(.vertical, 5)
                     .background(Color(white: 0.2).opacity(0.95), in: Capsule())
             }
+        }
+        .widgetBackground(backgroundView: Color.clear)
+    }
+}
+
+// MARK: - fork: large-number rectangular complication
+
+extension XDripWatchComplication.EntryView {
+    /// big glucose value + trend arrow, with delta and reading age beside it. Meant for a glanceable
+    /// slot (e.g. Modular Duo) next to the regular chart complication.
+    @ViewBuilder
+    var accessoryRectangularLargeView: some View {
+        let state = entry.widgetState
+
+        HStack(alignment: .center, spacing: 6) {
+            Text(state.bgValueStringInUserChosenUnit())
+                .font(.system(size: state.isSmallScreen() ? 40 : 48, weight: .bold, design: .rounded))
+                .strikethrough(state.isStale)
+                .foregroundStyle(state.bgTextColor())
+                .minimumScaleFactor(0.5)
+                .lineLimit(1)
+                .widgetAccentable()
+
+            VStack(alignment: .leading, spacing: 0) {
+                Text(state.trendArrow())
+                    .font(.system(size: state.isSmallScreen() ? 22 : 26, weight: .semibold))
+                    .foregroundStyle(state.bgTextColor())
+
+                Text(state.deltaChangeStringInUserChosenUnit())
+                    .font(.system(size: state.isSmallScreen() ? 14 : 16, weight: .semibold))
+                    .foregroundStyle(.colorPrimary)
+                    .lineLimit(1)
+
+                Text(state.keepAliveIsDisabled ? Texts_WatchComplication.keepAliveDisabled : state.readingAgeString())
+                    .font(.system(size: state.isSmallScreen() ? 12 : 14))
+                    .foregroundStyle(state.isStale || state.keepAliveIsDisabled ? .orange : .colorPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+            }
+
+            Spacer(minLength: 0)
         }
         .widgetBackground(backgroundView: Color.clear)
     }

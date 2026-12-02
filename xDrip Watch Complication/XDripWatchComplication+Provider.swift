@@ -22,9 +22,30 @@ extension XDripWatchComplication {
         }
         
         func getTimeline(in context: Context, completion: @escaping (Timeline<Entry>) -> ()) {
-            let entry = Entry(date: .now, widgetState: getWidgetStateFromSharedUserDefaults() ?? sampleWidgetStateFromProvider)
-                
-            completion(.init(entries: [entry], policy: .never))
+            let widgetState = getWidgetStateFromSharedUserDefaults() ?? sampleWidgetStateFromProvider
+            completion(.init(entries: Self.agingEntries(for: widgetState), policy: .never))
+        }
+
+        /// fork: one entry now, then one per minute (aligned to the reading time) until the reading is too old to show.
+        /// WidgetKit renders these locally, so the age label and stale styling keep updating between phone pushes
+        /// without using any of the limited complication update budget.
+        static func agingEntries(for widgetState: Entry.WidgetState, now: Date = .now) -> [Entry] {
+            var state = widgetState
+            state.referenceDate = now
+            var entries = [Entry(date: now, widgetState: state)]
+
+            guard let readingDate = widgetState.bgReadingDate else { return entries }
+
+            for minute in 1...ConstantsWatchComplication.timelineMinutesAfterReading {
+                let date = readingDate.addingTimeInterval(TimeInterval(minute * 60))
+                guard date > now else { continue }
+
+                var futureState = widgetState
+                futureState.referenceDate = date
+                entries.append(Entry(date: date, widgetState: futureState))
+            }
+
+            return entries
         }
     }
 }

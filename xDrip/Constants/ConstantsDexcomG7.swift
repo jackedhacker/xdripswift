@@ -4,6 +4,10 @@ enum ConstantsDexcomG7 {
     
     /// how far in history to go back for fetching readings
     static let maxBackfillPeriod = TimeInterval(hours: 6.0)
+
+    /// Fork: how far back primary (direct) mode asks the sensor for missed readings after a gap.
+    /// G7-family sensors keep 24 hours of history.
+    static let primaryGapBackfillPeriod = TimeInterval(hours: 24.0)
     
     /// request back fill reading if time since latest readings is longer than this period
     static let minPeriodOfLatestReadingsToStartBackFill = TimeInterval(minutes: 5.30)

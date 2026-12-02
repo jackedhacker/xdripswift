@@ -182,6 +182,14 @@ class CGMG7Transmitter: BluetoothTransmitter, CGMTransmitter, DexcomG7AuthSessio
     /// Stops duplicate `0x4E` requests during the same short sensor wake cycle.
     private var primaryGlucoseRequestSent = false
 
+    /// Fork: stops duplicate gap backfill requests during one sensor wake. Reset with
+    /// `primaryGlucoseRequestSent` at every connection boundary.
+    private var primaryBackfillRequestSent = false
+
+    /// Fork: newest live reading time, persisted so a gap that spans an app restart (TestFlight
+    /// update, iOS termination) is still detected on the first reading after relaunch.
+    private static let lastLiveReadingDefaultsKey = "forkG7LastLiveReadingTimeStamp"
+
     /// Stops repeated ownership attempts after the sensor rejects a previously confirmed key.
     /// Removing and adding the sensor again is the intentional user-facing reset for this state.
     private var primaryAuthenticationBlocked = false
@@ -493,6 +501,7 @@ class CGMG7Transmitter: BluetoothTransmitter, CGMTransmitter, DexcomG7AuthSessio
         authSession.resetForConnection()
         primaryAuthenticated = false
         primaryGlucoseRequestSent = false
+        primaryBackfillRequestSent = false
         coexistenceAuthenticated = false
         pendingCoexistenceGlucose = nil
         coexistenceTransmitterTime = nil
@@ -530,6 +539,7 @@ class CGMG7Transmitter: BluetoothTransmitter, CGMTransmitter, DexcomG7AuthSessio
         authSession.updatePairingCode(validCode)
         primaryAuthenticated = false
         primaryGlucoseRequestSent = false
+        primaryBackfillRequestSent = false
         coexistenceAuthenticated = false
         extendedVersionRequestSent = false
         fullVersionRequestSent = false
@@ -554,6 +564,7 @@ class CGMG7Transmitter: BluetoothTransmitter, CGMTransmitter, DexcomG7AuthSessio
         authSession.updateBluetoothSlot(bluetoothSlot)
         primaryAuthenticated = false
         primaryGlucoseRequestSent = false
+        primaryBackfillRequestSent = false
         coexistenceAuthenticated = false
         pendingCoexistenceGlucose = nil
         coexistenceTransmitterTime = nil
@@ -644,6 +655,7 @@ class CGMG7Transmitter: BluetoothTransmitter, CGMTransmitter, DexcomG7AuthSessio
         backfill.removeAll(keepingCapacity: true)
         primaryAuthenticated = false
         primaryGlucoseRequestSent = false
+        primaryBackfillRequestSent = false
         coexistenceAuthenticated = false
         pendingCoexistenceGlucose = nil
         coexistenceTransmitterTime = nil
@@ -704,6 +716,7 @@ class CGMG7Transmitter: BluetoothTransmitter, CGMTransmitter, DexcomG7AuthSessio
         pendingBackfillRawFrames.removeAll(keepingCapacity: true)
         primaryAuthenticated = false
         primaryGlucoseRequestSent = false
+        primaryBackfillRequestSent = false
         coexistenceAuthenticated = false
         pendingCoexistenceGlucose = nil
         coexistenceTransmitterTime = nil
@@ -1004,6 +1017,7 @@ class CGMG7Transmitter: BluetoothTransmitter, CGMTransmitter, DexcomG7AuthSessio
         // instance so xDrip4iOS does not repeatedly attempt ownership and disturb the external client.
         primaryAuthenticated = false
         primaryGlucoseRequestSent = false
+        primaryBackfillRequestSent = false
         primaryAuthenticationBlocked = true
         resetCalibrationConnectionState(requeueInFlightCommand: true)
         trace("G7 primary authentication stopped. The saved key was preserved", log: log, category: ConstantsLog.categoryCGMG7, type: .error)
@@ -1016,6 +1030,7 @@ class CGMG7Transmitter: BluetoothTransmitter, CGMTransmitter, DexcomG7AuthSessio
         // attempt must not be reused by the full ownership exchange.
         primaryAuthenticated = false
         primaryGlucoseRequestSent = false
+        primaryBackfillRequestSent = false
         resetCalibrationConnectionState(requeueInFlightCommand: true)
         disconnect()
     }
@@ -1153,7 +1168,11 @@ class CGMG7Transmitter: BluetoothTransmitter, CGMTransmitter, DexcomG7AuthSessio
         // A lifetime query is sent only after a valid glucose packet proves that authentication
         // and the selected display channel are working. The one-time query is intentionally kept
         // behind any queued calibration so it cannot delay a user-requested treatment action.
-        defer { sendPostGlucoseCommandIfReady() }
+        var requestedGapBackfill = false
+        defer {
+            // A gap backfill uses this wake's command slot. Diagnostics wait for the next wake.
+            if !requestedGapBackfill { sendPostGlucoseCommandIfReady() }
+        }
         let currentSensorAge = sensorAge
         self.sensorStartDate = timeStamp.addingTimeInterval(-currentSensorAge)
         processPendingBackfillFramesIfPossible()
@@ -1197,7 +1216,9 @@ class CGMG7Transmitter: BluetoothTransmitter, CGMTransmitter, DexcomG7AuthSessio
             self.cGMG7TransmitterDelegate?.received(sensorStartDate: timeStamp.addingTimeInterval(-currentSensorAge), cGMG7Transmitter: self)
         }
 
+        let previousReading = [timeStampLastReading, Self.persistedLastLiveReading()].compactMap { $0 }.max()
         timeStampLastReading = timeStamp
+        Self.persistLastLiveReading(timeStamp)
         if let backfillCharacteristic, !backfillCharacteristic.isNotifying {
             trace(
                 "G7 %{public}@ glucose received. Arming Backfill",
@@ -1208,6 +1229,60 @@ class CGMG7Transmitter: BluetoothTransmitter, CGMTransmitter, DexcomG7AuthSessio
             )
             setNotifyValue(true, for: backfillCharacteristic)
         }
+        requestedGapBackfill = requestPrimaryGapBackfillIfNeeded(since: previousReading, until: timeStamp)
+    }
+
+    // MARK: - Fork: primary-mode gap backfill
+
+    /// In primary mode nobody else asks the sensor for missed readings, so request them when the
+    /// new live reading follows a gap. The G7 family uses the 0x59 backfill control command with
+    /// start and end in transmitter time; the sensor streams 9-byte records on the Backfill
+    /// characteristic and answers 0x59 on Write_Control when finished (handled as `backfillFinished`).
+    private func requestPrimaryGapBackfillIfNeeded(since previousReading: Date?, until currentReading: Date) -> Bool {
+        guard !useOtherApp,
+              primaryAuthenticated,
+              !primaryBackfillRequestSent,
+              let previousReading,
+              currentReading.timeIntervalSince(previousReading) > ConstantsDexcomG7.minPeriodOfLatestReadingsToStartBackFill,
+              let writeControlCharacteristic,
+              writeControlCharacteristic.isNotifying,
+              let clock = latestTransmitterClock
+        else { return false }
+
+        let start = max(previousReading, currentReading.addingTimeInterval(-ConstantsDexcomG7.primaryGapBackfillPeriod))
+        guard let startTime = clock.transmitterTime(for: start.addingTimeInterval(60)),
+              let endTime = clock.transmitterTime(for: currentReading.addingTimeInterval(-60)),
+              endTime > startTime
+        else { return false }
+
+        var data = Data([DexcomTransmitterOpCode.backfillFinished.rawValue])
+        withUnsafeBytes(of: startTime.littleEndian) { data.append(contentsOf: $0) }
+        withUnsafeBytes(of: endTime.littleEndian) { data.append(contentsOf: $0) }
+
+        primaryBackfillRequestSent = true
+        trace(
+            "G7 primary gap of %{public}@ min detected, backfill TX %{public}@",
+            log: log,
+            category: ConstantsLog.categoryCGMG7,
+            type: .info,
+            String(Int(currentReading.timeIntervalSince(previousReading) / 60)),
+            data.hexEncodedString()
+        )
+        if !writeDataToPeripheral(data: data, characteristicToWriteTo: writeControlCharacteristic, type: .withResponse) {
+            primaryBackfillRequestSent = false
+            return false
+        }
+        return true
+    }
+
+    private static func persistedLastLiveReading() -> Date? {
+        UserDefaults.standard.object(forKey: lastLiveReadingDefaultsKey) as? Date
+    }
+
+    private static func persistLastLiveReading(_ date: Date) {
+        // Not observed by any UI, so a direct write cannot trigger main-thread work.
+        if let existing = persistedLastLiveReading(), existing >= date { return }
+        UserDefaults.standard.set(date, forKey: lastLiveReadingDefaultsKey)
     }
 
     /// Selects one control command after a glucose response. A real calibration always wins, then

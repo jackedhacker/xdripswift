@@ -1058,12 +1058,25 @@ extension UserDefaults {
     var liveActivityType: LiveActivityType {
         get {
             migrateLiveActivitySettingsIfNeeded()
-            let storedType = LiveActivityType(rawValue: integer(forKey: Key.liveActivityType.rawValue)) ?? .normal
-            return storedType == .disabled ? .normal : storedType
+            applyCalmLiveActivityDefaultIfNeeded()
+            let storedType = LiveActivityType(rawValue: integer(forKey: Key.liveActivityType.rawValue)) ?? .calm
+            return storedType == .disabled ? .calm : storedType
         }
         set {
             migrateLiveActivitySettingsIfNeeded()
             set(newValue.rawValue, forKey: Key.liveActivityType.rawValue)
+        }
+    }
+
+    /// Fork: the Calm style is the default. Move the old Normal default over once; any other style
+    /// the user picked is kept, and they can still choose Normal again afterwards.
+    private func applyCalmLiveActivityDefaultIfNeeded() {
+        let appliedKey = "calmLiveActivityDefaultApplied"
+        guard !bool(forKey: appliedKey) else { return }
+        set(true, forKey: appliedKey)
+        let storedType = LiveActivityType(rawValue: integer(forKey: Key.liveActivityType.rawValue)) ?? .normal
+        if storedType == .normal || storedType == .disabled {
+            set(LiveActivityType.calm.rawValue, forKey: Key.liveActivityType.rawValue)
         }
     }
 

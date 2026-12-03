@@ -384,11 +384,11 @@ struct LiveActivitySensorWarmupView: View {
 struct CalmLiveActivityView: View {
     let state: XDripWidgetAttributes.ContentState
 
-    static let background = Color(red: 0.05, green: 0.19, blue: 0.14)
-    static let steadyPill = Color(red: 0.85, green: 0.95, blue: 0.62)
-    static let highPill = Color(red: 0.98, green: 0.80, blue: 0.45)
-    static let lowPill = Color(red: 0.98, green: 0.66, blue: 0.58)
-    static let pillInk = Color(red: 0.07, green: 0.17, blue: 0.13)
+    static let background = CalmPalette.background
+    static let steadyPill = CalmPalette.steadyPill
+    static let highPill = CalmPalette.highPill
+    static let lowPill = CalmPalette.lowPill
+    static let pillInk = CalmPalette.pillInk
 
     private var isFresh: Bool {
         guard let date = state.bgReadingDate else { return false }
@@ -495,130 +495,11 @@ struct CalmLiveActivityView: View {
     }
 }
 
-/// Range-coloured glucose line for the calm Live Activity. Readings are grouped into runs of the
-/// same colour band (sharing the boundary point so the line stays continuous), and a gap of more
-/// than 15 minutes starts a new run so missing data shows as a break rather than a straight line.
-struct CalmLiveActivityChart: View {
-    let bgReadingValues: [Double]
-    let bgReadingDates: [Date]
-    let isMgDl: Bool
-    let urgentLowLimitInMgDl: Double
-    let lowLimitInMgDl: Double
-    let highLimitInMgDl: Double
-    let urgentHighLimitInMgDl: Double
-    var hoursToShow: Double = 6
-    var lineWidth: CGFloat = 3
-    var gridStrideHours: Int = 2
+/// The calm Live Activity chart is the shared calm line (see CalmGlucoseLineChart.swift).
+typealias CalmLiveActivityChart = CalmGlucoseLineChart
 
-    private static let maximumGap: TimeInterval = 15 * 60
-
-    init(bgReadingValues: [Double], bgReadingDates: [Date], isMgDl: Bool, urgentLowLimitInMgDl: Double, lowLimitInMgDl: Double, highLimitInMgDl: Double, urgentHighLimitInMgDl: Double, hoursToShow: Double = 6, lineWidth: CGFloat = 3, gridStrideHours: Int = 2) {
-        self.bgReadingValues = bgReadingValues
-        self.bgReadingDates = bgReadingDates
-        self.isMgDl = isMgDl
-        self.urgentLowLimitInMgDl = urgentLowLimitInMgDl
-        self.lowLimitInMgDl = lowLimitInMgDl
-        self.highLimitInMgDl = highLimitInMgDl
-        self.urgentHighLimitInMgDl = urgentHighLimitInMgDl
-        self.hoursToShow = hoursToShow
-        self.lineWidth = lineWidth
-        self.gridStrideHours = gridStrideHours
-    }
-
+extension CalmGlucoseLineChart {
     init(state: XDripWidgetAttributes.ContentState) {
         self.init(bgReadingValues: state.bgReadingValues, bgReadingDates: state.bgReadingDates, isMgDl: state.isMgDl, urgentLowLimitInMgDl: state.urgentLowLimitInMgDl, lowLimitInMgDl: state.lowLimitInMgDl, highLimitInMgDl: state.highLimitInMgDl, urgentHighLimitInMgDl: state.urgentHighLimitInMgDl)
-    }
-
-    private struct Run: Identifiable {
-        let id: Int
-        let color: Color
-        var points: [(date: Date, value: Double)]
-    }
-
-    private var points: [(date: Date, value: Double)] {
-        let start = Date().addingTimeInterval(-hoursToShow * 3600)
-        return zip(bgReadingDates, bgReadingValues)
-            .filter { $0.0 >= start && $0.1 >= 40 }
-            .map { (date: $0.0, value: $0.1) }
-            .sorted { $0.date < $1.date }
-    }
-
-    private func color(for value: Double) -> Color {
-        if value >= urgentHighLimitInMgDl || value <= urgentLowLimitInMgDl {
-            return Color(red: 0.95, green: 0.30, blue: 0.25)
-        }
-        if value >= highLimitInMgDl || value <= lowLimitInMgDl {
-            return Color(red: 0.96, green: 0.72, blue: 0.20)
-        }
-        return Color(red: 0.62, green: 0.86, blue: 0.48)
-    }
-
-    private var runs: [Run] {
-        var result: [Run] = []
-        var previous: (date: Date, value: Double)?
-        for point in points {
-            let pointColor = color(for: point.value)
-            if let last = previous, point.date.timeIntervalSince(last.date) <= Self.maximumGap, var current = result.last {
-                if current.color == pointColor {
-                    current.points.append(point)
-                    result[result.count - 1] = current
-                } else {
-                    result.append(Run(id: result.count, color: pointColor, points: [last, point]))
-                }
-            } else {
-                result.append(Run(id: result.count, color: pointColor, points: [point]))
-            }
-            previous = point
-        }
-        return result
-    }
-
-    private func converted(_ mgDl: Double) -> Double {
-        isMgDl ? mgDl : mgDl * ConstantsBloodGlucose.mgDlToMmoll
-    }
-
-    var body: some View {
-        let values = points.map(\.value)
-        let lower = min(lowLimitInMgDl - 20, (values.min() ?? 100) - 10)
-        let upper = max(highLimitInMgDl + 30, (values.max() ?? 100) + 10)
-        let now = Date()
-
-        Chart {
-            RuleMark(y: .value("Low", converted(lowLimitInMgDl)))
-                .lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 4]))
-                .foregroundStyle(Color.white.opacity(0.28))
-            RuleMark(y: .value("High", converted(highLimitInMgDl)))
-                .lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 4]))
-                .foregroundStyle(Color.white.opacity(0.28))
-
-            ForEach(runs) { run in
-                ForEach(Array(run.points.enumerated()), id: \.offset) { _, point in
-                    LineMark(
-                        x: .value("Time", point.date),
-                        y: .value("Glucose", converted(point.value)),
-                        series: .value("Run", run.id)
-                    )
-                    .interpolationMethod(.catmullRom)
-                    .lineStyle(StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
-                    .foregroundStyle(run.color)
-                }
-            }
-
-            if let last = points.last {
-                PointMark(x: .value("Time", last.date), y: .value("Glucose", converted(last.value)))
-                    .symbolSize(36)
-                    .foregroundStyle(Color.white)
-            }
-        }
-        .chartXScale(domain: now.addingTimeInterval(-hoursToShow * 3600) ... now)
-        .chartYScale(domain: converted(lower) ... converted(upper))
-        .chartYAxis(.hidden)
-        .chartXAxis {
-            AxisMarks(values: .stride(by: .hour, count: gridStrideHours)) { _ in
-                AxisGridLine(stroke: StrokeStyle(lineWidth: 1, dash: [2, 4]))
-                    .foregroundStyle(Color.white.opacity(0.22))
-            }
-        }
-        .chartLegend(.hidden)
     }
 }

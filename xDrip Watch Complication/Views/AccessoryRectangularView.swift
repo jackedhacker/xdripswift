@@ -38,7 +38,9 @@ extension XDripWatchComplication.EntryView {
                 }
                 .padding(0)
 
-                GlucoseChartCompactView(glucoseChartType: .watchAccessoryRectangular, bgReadingValues: entry.widgetState.bgReadingValues, bgReadingDates: entry.widgetState.bgReadingDates, isMgDl: entry.widgetState.isMgDl, urgentLowLimitInMgDl: entry.widgetState.urgentLowLimitInMgDl, lowLimitInMgDl: entry.widgetState.lowLimitInMgDl, highLimitInMgDl: entry.widgetState.highLimitInMgDl, urgentHighLimitInMgDl: entry.widgetState.urgentHighLimitInMgDl, liveActivityType: nil, hoursToShowScalingHours: nil, glucoseCircleDiameterScalingHours: nil, overrideChartHeight: entry.widgetState.overrideChartHeight(), overrideChartWidth: entry.widgetState.overrideChartWidth(), highContrast: nil)
+                // fork: the calm range-coloured line used on the Lock Screen and in the Watch app
+                CalmGlucoseLineChart(bgReadingValues: entry.widgetState.bgReadingValues ?? [], bgReadingDates: entry.widgetState.bgReadingDates ?? [], isMgDl: entry.widgetState.isMgDl, urgentLowLimitInMgDl: entry.widgetState.urgentLowLimitInMgDl, lowLimitInMgDl: entry.widgetState.lowLimitInMgDl, highLimitInMgDl: entry.widgetState.highLimitInMgDl, urgentHighLimitInMgDl: entry.widgetState.urgentHighLimitInMgDl, hoursToShow: ConstantsGlucoseChartSwiftUI.hoursToShowWatchAccessoryRectangular, lineWidth: 2, gridStrideHours: 1, lastPointSize: 16)
+                    .frame(width: entry.widgetState.overrideChartWidth(), height: entry.widgetState.overrideChartHeight())
             }
 
             if entry.widgetState.keepAliveIsDisabled {

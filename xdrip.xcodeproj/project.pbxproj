@@ -7,6 +7,10 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		4E0A10050000000000000002 /* CalmGlucoseLineChart.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E0A10050000000000000001 /* CalmGlucoseLineChart.swift */; };
+		4E0A10050000000000000003 /* CalmGlucoseLineChart.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E0A10050000000000000001 /* CalmGlucoseLineChart.swift */; };
+		4E0A10050000000000000004 /* CalmGlucoseLineChart.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E0A10050000000000000001 /* CalmGlucoseLineChart.swift */; };
+		4E0A10050000000000000005 /* CalmGlucoseLineChart.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E0A10050000000000000001 /* CalmGlucoseLineChart.swift */; };
 		A19A00370000000000000001 /* RepeatingAlarmTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A19A00370000000000000002 /* RepeatingAlarmTests.swift */; };
 		7E7760013000000100000001 /* SensorExpiryReminderManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E7760013000000100000002 /* SensorExpiryReminderManager.swift */; };
 		7E7760013000000100000003 /* SensorExpiryReminderManagerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E7760013000000100000004 /* SensorExpiryReminderManagerTests.swift */; };
@@ -1204,6 +1208,7 @@
 		47B7FC712B00CF4B004C872B /* FollowerBackgroundKeepAliveType.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FollowerBackgroundKeepAliveType.swift; sourceTree = "<group>"; };
 		47BFA1232FD6A00100B4712A /* xdrip v19.xcdatamodel */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcdatamodel; path = "xdrip v19.xcdatamodel"; sourceTree = "<group>"; };
 		47C210ED2B5298EB00005711 /* GlucoseChartType.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = GlucoseChartType.swift; sourceTree = "<group>"; };
+		4E0A10050000000000000001 /* CalmGlucoseLineChart.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalmGlucoseLineChart.swift; sourceTree = "<group>"; };
 		47C210EF2B52A05B00005711 /* GlucoseChartView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlucoseChartView.swift; sourceTree = "<group>"; };
 		47CA61E32B965E7100C2A597 /* AccessoryCircularView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccessoryCircularView.swift; sourceTree = "<group>"; };
 		47CA61E52B966A9700C2A597 /* AccessoryRectangularView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccessoryRectangularView.swift; sourceTree = "<group>"; };
@@ -2632,6 +2637,7 @@
 			children = (
 				474606932B963EA100AC9214 /* GlucoseChartCompactView.swift */,
 				F76EA0FD5578C19B4A5176D5 /* GlucoseChartState.swift */,
+				4E0A10050000000000000001 /* CalmGlucoseLineChart.swift */,
 				47C210EF2B52A05B00005711 /* GlucoseChartView.swift */,
 			);
 			path = GlucoseChart;
@@ -4626,6 +4632,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				4E0A10050000000000000002 /* CalmGlucoseLineChart.swift in Sources */,
 				47A6AC2A2B7D3DE30047A4BA /* GlucoseChartView.swift in Sources */,
 				16A7F56E1D1ED24F03F2070F /* GlucoseChartState.swift in Sources */,
 				47A6AC2D2B7D3E170047A4BA /* Date.swift in Sources */,
@@ -4672,6 +4679,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				4E0A10050000000000000003 /* CalmGlucoseLineChart.swift in Sources */,
 				47037B902C072974000BD6BD /* ConstantsAlerts.swift in Sources */,
 				474606912B963EA100AC9214 /* View.swift in Sources */,
 				4746066D2B9618B800AC9214 /* AccessoryCornerView.swift in Sources */,
@@ -4711,6 +4719,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				4E0A10050000000000000004 /* CalmGlucoseLineChart.swift in Sources */,
 				FEB116F6F3B80337A255B771 /* DexcomTransmitterOpCode.swift in Sources */,
 				A71EABC60106174DF42844F1 /* TransmitterMessage.swift in Sources */,
 				A93DD257332571AB2302D260 /* PairRequestTxMessage.swift in Sources */,
@@ -4860,6 +4869,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				4E0A10050000000000000005 /* CalmGlucoseLineChart.swift in Sources */,
 				52802DB9CFDCDC0AA4BE8BE4 /* DexcomWatchProtocol.swift in Sources */,
 				AB5E04E6F6CEDAE08F65B316 /* DirectWatchCompatibility.swift in Sources */,
 				5A0100023015000100000001 /* GlucoseRangeDistribution.swift in Sources */,

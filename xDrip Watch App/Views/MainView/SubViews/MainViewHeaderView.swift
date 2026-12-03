@@ -18,40 +18,37 @@ struct MainViewHeaderView: View {
     let animatedTextScaleValue = 1.1
     @State private var textScaleValue = 1.0
     
+    /// fork: readings older than this are shown faded, like the calm Lock Screen card.
+    private var isFresh: Bool {
+        guard let date = watchState.bgReadingDate() else { return false }
+        return date > Date().addingTimeInterval(-11 * 60)
+    }
+
     var body: some View {
-        HStack(alignment: .lastTextBaseline) {
-            Text("\(watchState.bgValueStringInUserChosenUnit())\(watchState.trendArrow())")
-                .font(.system(size: isSmallScreen ? 40 : 50)).fontWeight(.semibold)
-                .foregroundStyle(watchState.bgTextColor())
-                // let large BG values and double trend arrows shrink before they truncate
-                .minimumScaleFactor(0.5)
-                .allowsTightening(true)
-                .lineLimit(1)
-                .layoutPriority(1)
-                .scaleEffect(textScaleValue)
-            
-            Spacer(minLength: 2)
-            
-            VStack(alignment: .trailing, spacing: 0) {
-                Spacer()
-                
-                Text(watchState.deltaChangeStringInUserChosenUnit())
-                    .font(.system(size: isSmallScreen ? 24 : 28)).fontWeight(.semibold)
-                    .lineLimit(1)
-                    // the delta is less important than the BG value but should still stay readable
-                    .minimumScaleFactor(0.65)
-                    .allowsTightening(true)
-                    .padding(.bottom, isSmallScreen ? -5 : -6)
-                
-                Text(watchState.bgUnitString())
-                    .font(.system(size: isSmallScreen ? 12 : 14))
-                    .foregroundStyle(.gray)
-                    .lineLimit(1)
+        // fork: calm layout. Big white value with its unit, and a coloured pill for trend and change.
+        HStack(alignment: .center, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                Text(watchState.bgValueStringInUserChosenUnit())
+                    .font(.system(size: isSmallScreen ? 40 : 48, weight: .bold, design: .rounded))
+                    .foregroundStyle(isFresh ? Color.white : Color.white.opacity(0.45))
                     .minimumScaleFactor(0.5)
                     .allowsTightening(true)
+                    .lineLimit(1)
+                    .scaleEffect(textScaleValue, anchor: .leading)
+
+                Text(watchState.bgUnitString())
+                    .font(.system(size: isSmallScreen ? 11 : 13, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.75))
+                    .lineLimit(1)
+                    .fixedSize()
             }
+            .layoutPriority(1)
+
+            Spacer(minLength: 2)
+
+            trendPill
         }
-        .padding(.trailing, 10)
+        .padding(.trailing, 6)
         .animation(.easeOut(duration: 0.3), value: textScaleValue)
         .onChange(of: watchState.bgValueStringInUserChosenUnit()) { oldState, newState in
             animateTextScale()
@@ -61,6 +58,23 @@ struct MainViewHeaderView: View {
         }
     }
     
+    private var trendPill: some View {
+        let (arrow, _) = CalmPalette.trendDescription(slopeOrdinal: watchState.slopeOrdinal, isFresh: isFresh)
+        return HStack(spacing: 3) {
+            if !arrow.isEmpty {
+                Text(arrow).fontWeight(.bold)
+            }
+            Text(isFresh ? watchState.deltaChangeStringInUserChosenUnit() : "--")
+        }
+        .font(.system(size: isSmallScreen ? 14 : 16, weight: .semibold, design: .rounded))
+        .foregroundStyle(CalmPalette.pillInk)
+        .lineLimit(1)
+        .minimumScaleFactor(0.6)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(Capsule().fill(CalmPalette.pillColor(valueInMgDl: watchState.bgValueInMgDl(), lowLimitInMgDl: watchState.lowLimitInMgDl, highLimitInMgDl: watchState.highLimitInMgDl, isFresh: isFresh)))
+    }
+
     func animateTextScale(){
         textScaleValue = animatedTextScaleValue
         DispatchQueue.main.asyncAfter(deadline: DispatchTime.now() + 0.3){

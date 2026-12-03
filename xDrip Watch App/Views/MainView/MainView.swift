@@ -77,7 +77,7 @@ struct MainView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .id(refreshView)
 
-                GlucoseChartView(glucoseChartType: showsTherapyRow ? .watchAppWithAIDStatus : .watchApp, bgReadingValues: watchState.bgReadingValues, bgReadingDates: watchState.bgReadingDates, isMgDl: watchState.isMgDl, urgentLowLimitInMgDl: watchState.urgentLowLimitInMgDl, lowLimitInMgDl: watchState.lowLimitInMgDl, highLimitInMgDl: watchState.highLimitInMgDl, urgentHighLimitInMgDl: watchState.urgentHighLimitInMgDl, liveActivityType: nil, hoursToShowScalingHours: hoursToShow[hoursToShowIndex], glucoseCircleDiameterScalingHours: 4, overrideChartHeight: nil, overrideChartWidth: container.size.width, highContrast: nil)
+                calmChart(agpPoints: nil, scrubbable: false)
                     .frame(maxHeight: .infinity)
             }
         }
@@ -120,14 +120,14 @@ struct MainView: View {
                         .measureFixedRow(.aidStatus)
                 }
 
-                GlucoseChartView(glucoseChartType: showsTherapyRow ? .watchAppWithAIDStatus : .watchApp, bgReadingValues: watchState.bgReadingValues, bgReadingDates: watchState.bgReadingDates, agpBackgroundPoints: agpBackgroundPoints, agpBackgroundOpacityMultiplier: showsAGPBackground ? ConstantsGlucoseChartSwiftUI.agpOpacityMultiplierWatchApp : nil, explicitVisibleEndDate: chartRangeEndDate, isMgDl: watchState.isMgDl, urgentLowLimitInMgDl: watchState.urgentLowLimitInMgDl, lowLimitInMgDl: watchState.lowLimitInMgDl, highLimitInMgDl: watchState.highLimitInMgDl, urgentHighLimitInMgDl: watchState.urgentHighLimitInMgDl, liveActivityType: nil, hoursToShowScalingHours: hoursToShow[hoursToShowIndex], glucoseCircleDiameterScalingHours: 4, overrideChartHeight: chartHeight, overrideChartWidth: container.size.width, highContrast: nil)
-                    // fork: touch-and-drag scrubbing; the swipe below is simultaneous so both work
-                    .interactiveScrubbing()
+                // fork: the calm range-coloured line, with touch-and-drag to read any point
+                calmChart(agpPoints: agpBackgroundPoints, scrubbable: true)
+                    .frame(height: chartHeight)
                     // fork: small label showing the current chart window (e.g. 3h)
                     .overlay(alignment: .bottomTrailing) {
                         Text(chartRangeLabel)
                             .font(.system(size: 9))
-                            .foregroundStyle(.gray)
+                            .foregroundStyle(Color.white.opacity(0.55))
                             .padding([.trailing, .bottom], 3)
                             .allowsHitTesting(false)
                     }
@@ -159,6 +159,7 @@ struct MainView: View {
                     .measureFixedRow(.info)
             }
             .frame(width: container.size.width, height: contentHeight, alignment: .top)
+            .background(CalmPalette.background.ignoresSafeArea())
             // update the chart height as soon as SwiftUI has measured the fixed rows
             .onPreferenceChange(MainViewFixedRowHeightPreferenceKey.self) { fixedRowHeights = $0 }
             .onReceive(watchState.timer) { date in
@@ -178,6 +179,28 @@ struct MainView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// fork: calm line chart for the current range. The AGP page passes its percentile points.
+    private func calmChart(agpPoints: [GlucoseChartAGPPoint]?, scrubbable: Bool) -> some View {
+        let hours = hoursToShow[hoursToShowIndex]
+        return CalmGlucoseLineChart(
+            bgReadingValues: watchState.bgReadingValues,
+            bgReadingDates: watchState.bgReadingDates,
+            isMgDl: watchState.isMgDl,
+            urgentLowLimitInMgDl: watchState.urgentLowLimitInMgDl,
+            lowLimitInMgDl: watchState.lowLimitInMgDl,
+            highLimitInMgDl: watchState.highLimitInMgDl,
+            urgentHighLimitInMgDl: watchState.urgentHighLimitInMgDl,
+            hoursToShow: hours,
+            lineWidth: 2.5,
+            gridStrideHours: hours <= 4 ? 1 : (hours <= 6 ? 2 : 3),
+            endDate: chartRangeEndDate,
+            agpPoints: agpPoints?.map { CalmAGPBand(date: $0.date, p5MgDl: $0.p5MgDl, p25MgDl: $0.p25MgDl, p75MgDl: $0.p75MgDl, p95MgDl: $0.p95MgDl) },
+            scrubbable: scrubbable,
+            lastPointSize: 30
+        )
+        .padding(.horizontal, 4)
     }
 
     private var chartRangeLabel: String {

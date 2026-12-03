@@ -1068,16 +1068,14 @@ extension UserDefaults {
         }
     }
 
-    /// Fork: the Calm style is the default. Move the old Normal default over once; any other style
-    /// the user picked is kept, and they can still choose Normal again afterwards.
+    /// Fork: the Calm style is the default. Move whatever style was set before over to Calm once;
+    /// any style can still be chosen again afterwards in Settings.
     private func applyCalmLiveActivityDefaultIfNeeded() {
-        let appliedKey = "calmLiveActivityDefaultApplied"
+        // v2: the first version only moved Normal, which left Large and Minimal behind.
+        let appliedKey = "calmLiveActivityDefaultAppliedV2"
         guard !bool(forKey: appliedKey) else { return }
         set(true, forKey: appliedKey)
-        let storedType = LiveActivityType(rawValue: integer(forKey: Key.liveActivityType.rawValue)) ?? .normal
-        if storedType == .normal || storedType == .disabled {
-            set(LiveActivityType.calm.rawValue, forKey: Key.liveActivityType.rawValue)
-        }
+        set(LiveActivityType.calm.rawValue, forKey: Key.liveActivityType.rawValue)
     }
 
     /// split the previous combined setting only once, preserving an explicitly stored false

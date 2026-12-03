@@ -34,9 +34,12 @@ struct StatisticsView: View {
         .navigationTitle(Texts_Common.statisticsTitle)
         .navigationBarTitleDisplayMode(.large)
         .toolbarBackground(StatisticsCalmStyle.background, for: .navigationBar)
+        .toolbarColorScheme(StatisticsCalmStyle.isOn ? .light : nil, for: .navigationBar)
+        .environment(\.agpUsesLightPalette, StatisticsCalmStyle.isOn)
+        .environment(\.colorScheme, StatisticsCalmStyle.isOn ? .light : .dark)
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
-                OnlineHelpButton(topic: .statistics)
+                OnlineHelpButton(topic: .statistics, tint: StatisticsCalmStyle.isOn ? CalmHomePalette.line : ConstantsAppColors.toolbarAction)
 
                 Button {
                     isShowingReportGenerator = true
@@ -46,7 +49,7 @@ struct StatisticsView: View {
                         Text(Texts_Common.reportGenerateTitle)
                     }
                 }
-                .tint(ConstantsAppColors.toolbarAction)
+                .tint(StatisticsCalmStyle.isOn ? CalmHomePalette.line : ConstantsAppColors.toolbarAction)
             }
         }
         .sheet(isPresented: $isShowingReportGenerator) {
@@ -182,7 +185,7 @@ struct StatisticsView: View {
                 .frame(maxWidth: UIDevice.current.userInterfaceIdiom == .pad ? 560 : .infinity)
 
             Divider()
-                .overlay(Color(.separator))
+                .overlay(StatisticsCalmStyle.separator)
         }
         .frame(maxWidth: .infinity)
         .background(StatisticsCalmStyle.background)
@@ -214,15 +217,37 @@ private enum StatisticsCalmStyle {
         UIDevice.current.userInterfaceIdiom == .phone && !UserDefaults.standard.useClassicHomeLayout
     }
 
-    static var background: Color {
-        isOn ? Color(red: 0.07, green: 0.13, blue: 0.11) : Color(.systemGroupedBackground)
-    }
+    static var background: Color { isOn ? CalmHomePalette.background : Color(.systemGroupedBackground) }
+    static var cardFill: Color { isOn ? CalmHomePalette.card : Color(.secondarySystemGroupedBackground) }
+    static var cardRadius: CGFloat { isOn ? 18 : 8 }
+    static var cardBorder: Color { isOn ? CalmHomePalette.border : .clear }
 
-    static var cardFill: Color {
-        isOn ? Color(red: 0.12, green: 0.21, blue: 0.18) : Color(.secondarySystemGroupedBackground)
-    }
+    static var primaryText: Color { isOn ? CalmHomePalette.ink : Color(.colorPrimary) }
+    static var secondaryText: Color { isOn ? CalmHomePalette.secondaryInk : Color(.colorSecondary) }
+    static var tertiaryText: Color { isOn ? CalmHomePalette.secondaryInk.opacity(0.75) : Color(.colorTertiary) }
+    static var separator: Color { isOn ? CalmHomePalette.guide : Color(.separator) }
+    static var trackFill: Color { isOn ? CalmHomePalette.segmentTrack : Color(.tertiarySystemFill) }
+    static var targetRule: Color { isOn ? CalmHomePalette.ink.opacity(0.55) : Color.white.opacity(0.9) }
+    static var inRange: Color { isOn ? CalmHomePalette.line : ConstantsAppColors.statisticsInRange }
+    static var warning: Color { isOn ? CalmHomePalette.high : ConstantsAppColors.warning }
 
-    static var cardRadius: CGFloat { isOn ? 16 : 8 }
+    /// The shared report buckets use bright red/green/yellow tuned for black; on cream they are
+    /// swapped for the home screen's muted equivalents. Very low/high stay a stronger red.
+    static func bucketColor(_ color: Color) -> Color {
+        guard isOn else { return color }
+        switch color {
+        case GlucoseReportColors.veryLow, GlucoseReportColors.veryHigh:
+            return Color(red: 0.62, green: 0.18, blue: 0.16)
+        case GlucoseReportColors.low:
+            return CalmHomePalette.low
+        case GlucoseReportColors.target:
+            return CalmHomePalette.line
+        case GlucoseReportColors.high:
+            return CalmHomePalette.high
+        default:
+            return color
+        }
+    }
 }
 
 private enum StatisticsReportButton {
@@ -317,14 +342,14 @@ private struct StatisticsSummaryView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title.uppercased())
                 .font(.caption2.weight(.semibold))
-                .foregroundStyle(Color(.colorSecondary))
+                .foregroundStyle(StatisticsCalmStyle.secondaryText)
             Text(value)
                 .font(.title3.weight(.bold))
                 .monospacedDigit()
-                .foregroundStyle(Color(.colorPrimary))
+                .foregroundStyle(StatisticsCalmStyle.primaryText)
             Text(detail)
                 .font(.caption2)
-                .foregroundStyle(Color(.colorTertiary))
+                .foregroundStyle(StatisticsCalmStyle.tertiaryText)
             if let gauge {
                 StatisticsTargetGauge(gauge: gauge)
             }
@@ -332,6 +357,7 @@ private struct StatisticsSummaryView: View {
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(StatisticsCalmStyle.cardFill, in: RoundedRectangle(cornerRadius: StatisticsCalmStyle.cardRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: StatisticsCalmStyle.cardRadius, style: .continuous).strokeBorder(StatisticsCalmStyle.cardBorder, lineWidth: 1))
     }
 }
 
@@ -350,7 +376,7 @@ private struct StatisticsGauge {
     }
 
     var color: Color {
-        isOnTarget ? ConstantsAppColors.statisticsInRange : ConstantsAppColors.warning
+        isOnTarget ? StatisticsCalmStyle.inRange : StatisticsCalmStyle.warning
     }
 
     private var isOnTarget: Bool {
@@ -374,7 +400,7 @@ private struct StatisticsTargetGauge: View {
 
             ZStack(alignment: .leading) {
                 Capsule()
-                    .fill(Color(.tertiarySystemFill))
+                    .fill(StatisticsCalmStyle.trackFill)
                     .frame(height: barHeight)
 
                 Capsule()
@@ -383,7 +409,7 @@ private struct StatisticsTargetGauge: View {
 
                 Image(systemName: gauge.isLowerBetter ? "arrowtriangle.left.fill" : "arrowtriangle.right.fill")
                     .font(.system(size: markerSize.height, weight: .bold))
-                    .foregroundStyle(Color(.colorPrimary))
+                    .foregroundStyle(StatisticsCalmStyle.primaryText)
                     .scaleEffect(x: 0.72, y: 1)
                     .frame(width: markerSize.width, height: markerSize.height)
                     .offset(
@@ -407,7 +433,7 @@ private struct StatisticsRangeCard: View {
                 HStack(spacing: 0) {
                     ForEach(buckets) { bucket in
                         Rectangle()
-                            .fill(bucket.color)
+                            .fill(StatisticsCalmStyle.bucketColor(bucket.color))
                             .frame(width: segmentWidth(for: bucket, totalWidth: geometry.size.width))
                     }
                 }
@@ -420,22 +446,22 @@ private struct StatisticsRangeCard: View {
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(alignment: .firstTextBaseline, spacing: 4) {
                             Circle()
-                                .fill(bucket.color)
+                                .fill(StatisticsCalmStyle.bucketColor(bucket.color))
                                 .frame(width: 7, height: 7)
                             Text(title(for: bucket))
                                 .font(.caption2.weight(.semibold))
-                                .foregroundStyle(Color(.colorPrimary))
+                                .foregroundStyle(StatisticsCalmStyle.primaryText)
                                 .lineLimit(1)
                             if shouldShowRangeDetail(for: bucket) {
                                 Text("(\(bucket.detail))")
                                     .font(.caption2)
-                                    .foregroundStyle(Color(.colorSecondary))
+                                    .foregroundStyle(StatisticsCalmStyle.secondaryText)
                                     .lineLimit(1)
                             }
                         }
                         Text(GlucoseReportFormatting.percentage(bucket.wholePercentage))
                             .font(.callout.weight(.bold))
-                            .foregroundStyle(Color(.colorPrimary))
+                            .foregroundStyle(StatisticsCalmStyle.primaryText)
                             .monospacedDigit()
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -592,7 +618,7 @@ private struct StatisticsTrendCard: View {
                             if isTerminalTrendPoint(point) {
                                 Text(labelText(valueForPoint))
                                     .font(.system(size: ConstantsStatistics.chartAxisLabelFontSize + 1, weight: .semibold))
-                                    .foregroundStyle(ConstantsAppColors.warning)
+                                    .foregroundStyle(StatisticsCalmStyle.warning)
                                     .monospacedDigit()
                             }
                         }
@@ -605,12 +631,12 @@ private struct StatisticsTrendCard: View {
             .chartYAxis {
                 AxisMarks(position: .trailing, values: yAxisValues(for: yDomain)) { value in
                     AxisGridLine()
-                        .foregroundStyle(Color(.colorSecondary).opacity(0.55))
+                        .foregroundStyle(StatisticsCalmStyle.secondaryText.opacity(0.55))
                     AxisValueLabel {
                         if let axisValue = value.as(Double.self) {
                             Text(GlucoseReportFormatting.number(axisValue, decimalPlaces: decimalPlaces))
                                 .font(.system(size: ConstantsStatistics.chartAxisLabelFontSize + 1))
-                                .foregroundStyle(Color(.colorSecondary))
+                                .foregroundStyle(StatisticsCalmStyle.secondaryText)
                                 .monospacedDigit()
                                 .frame(width: ConstantsStatistics.chartYAxisLabelWidth, alignment: .leading)
                         }
@@ -620,7 +646,7 @@ private struct StatisticsTrendCard: View {
             .chartXAxis {
                 AxisMarks(values: xGridDates) { _ in
                     AxisGridLine()
-                        .foregroundStyle(Color(.colorSecondary).opacity(0.55))
+                        .foregroundStyle(StatisticsCalmStyle.secondaryText.opacity(0.55))
                 }
             }
             // Fix the plot width itself so differing axis values cannot move the final time point.
@@ -631,7 +657,7 @@ private struct StatisticsTrendCard: View {
                 if trendPoints.isEmpty {
                     Text(Texts_Common.statisticsInsufficientData)
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Color(.colorSecondary))
+                        .foregroundStyle(StatisticsCalmStyle.secondaryText)
                 }
             }
         }
@@ -737,24 +763,24 @@ private struct StatisticsDailyPatternCard: View {
                                 x: .value("Date", summary.date, unit: .day),
                                 y: .value("In Range", summary.targetPercentage)
                             )
-                            .foregroundStyle(ConstantsAppColors.statisticsInRange)
+                            .foregroundStyle(StatisticsCalmStyle.inRange)
                         }
                     }
 
                     RuleMark(y: .value("Target", GlucoseReportClinicalConstants.dailyTimeInRangeTargetPercentage))
                         .lineStyle(StrokeStyle(lineWidth: 2, dash: [3, 4]))
-                        .foregroundStyle(Color.white.opacity(0.9))
+                        .foregroundStyle(StatisticsCalmStyle.targetRule)
                 }
                 .chartYScale(domain: 0 ... 100)
                 .chartYAxis {
                     AxisMarks(position: .leading, values: [0.0, 25.0, 50.0, 75.0, 100.0]) { value in
                         AxisGridLine()
-                            .foregroundStyle(Color(.separator).opacity(0.45))
+                            .foregroundStyle(StatisticsCalmStyle.separator.opacity(0.45))
                         AxisValueLabel {
                             if let axisValue = value.as(Double.self) {
                                 Text(axisValue.round(toDecimalPlaces: 0).stringWithoutTrailingZeroes)
                                     .font(.system(size: ConstantsStatistics.chartAxisLabelFontSize + 1))
-                                    .foregroundStyle(Color(.colorSecondary))
+                                    .foregroundStyle(StatisticsCalmStyle.secondaryText)
                             }
                         }
                     }
@@ -762,14 +788,14 @@ private struct StatisticsDailyPatternCard: View {
                 .chartXAxis {
                     AxisMarks(values: xAxisDates) { value in
                         AxisTick()
-                            .foregroundStyle(Color(.colorSecondary))
+                            .foregroundStyle(StatisticsCalmStyle.secondaryText)
                         AxisGridLine()
-                            .foregroundStyle(Color(.separator).opacity(0.45))
+                            .foregroundStyle(StatisticsCalmStyle.separator.opacity(0.45))
                         AxisValueLabel {
                             if let date = value.as(Date.self) {
                                 Text(axisLabel(for: date))
                                     .font(.system(size: ConstantsStatistics.chartAxisLabelFontSize + 1))
-                                    .foregroundStyle(Color(.colorSecondary))
+                                    .foregroundStyle(StatisticsCalmStyle.secondaryText)
                             }
                         }
                     }
@@ -780,7 +806,7 @@ private struct StatisticsDailyPatternCard: View {
 
             Text(dailyPatternFooter)
                 .font(.caption2)
-                .foregroundStyle(Color(.colorSecondary))
+                .foregroundStyle(StatisticsCalmStyle.secondaryText)
                 .padding(.horizontal, 12)
         }
     }
@@ -847,14 +873,14 @@ private struct StatisticsSection<Content: View>: View {
                     .font(StatisticsCalmStyle.isOn
                         ? .system(size: ConstantsStatistics.chartAxisLabelFontSize + 8, weight: .regular, design: .serif)
                         : .system(size: ConstantsStatistics.chartAxisLabelFontSize + 5, weight: .semibold))
-                    .foregroundStyle(Color(.colorPrimary))
+                    .foregroundStyle(StatisticsCalmStyle.primaryText)
 
                 Spacer()
 
                 if let detail {
                     Text(detail)
                         .font(.system(size: ConstantsStatistics.chartAxisLabelFontSize + 2, weight: .semibold))
-                        .foregroundStyle(Color(.colorSecondary))
+                        .foregroundStyle(StatisticsCalmStyle.secondaryText)
                         .monospacedDigit()
                 }
             }
@@ -879,13 +905,14 @@ private struct StatisticsCard<Content: View>: View {
             if let title {
                 Text(title)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Color(.colorPrimary))
+                    .foregroundStyle(StatisticsCalmStyle.primaryText)
             }
             content
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(StatisticsCalmStyle.cardFill, in: RoundedRectangle(cornerRadius: StatisticsCalmStyle.cardRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: StatisticsCalmStyle.cardRadius, style: .continuous).strokeBorder(StatisticsCalmStyle.cardBorder, lineWidth: 1))
     }
 }
 
@@ -894,17 +921,18 @@ private struct StatisticsEmptyStateView: View {
         VStack(spacing: 10) {
             Image(systemName: "chart.xyaxis.line")
                 .font(.system(size: 36, weight: .semibold))
-                .foregroundStyle(Color(.colorTertiary))
+                .foregroundStyle(StatisticsCalmStyle.tertiaryText)
             Text(Texts_Common.statisticsNoDataTitle)
                 .font(.headline)
-                .foregroundStyle(Color(.colorPrimary))
+                .foregroundStyle(StatisticsCalmStyle.primaryText)
             Text(Texts_Common.statisticsNoDataMessage)
                 .font(.subheadline)
-                .foregroundStyle(Color(.colorSecondary))
+                .foregroundStyle(StatisticsCalmStyle.secondaryText)
                 .multilineTextAlignment(.center)
         }
         .padding(24)
         .frame(maxWidth: .infinity, minHeight: 220)
         .background(StatisticsCalmStyle.cardFill, in: RoundedRectangle(cornerRadius: StatisticsCalmStyle.cardRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: StatisticsCalmStyle.cardRadius, style: .continuous).strokeBorder(StatisticsCalmStyle.cardBorder, lineWidth: 1))
     }
 }

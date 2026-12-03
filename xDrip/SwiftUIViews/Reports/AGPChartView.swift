@@ -16,6 +16,19 @@ enum AGPChartPresentation {
     case printableReport
 }
 
+/// Fork: lets the cream Statistics screen ask the on-screen AGP chart for the light print palette
+/// while keeping the on-screen typography and layout.
+private struct AGPLightPaletteKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var agpUsesLightPalette: Bool {
+        get { self[AGPLightPaletteKey.self] }
+        set { self[AGPLightPaletteKey.self] = newValue }
+    }
+}
+
 /// One glucose reading overlaid on the AGP baseline in comparison mode.
 struct AGPChartGlucosePoint: Identifiable {
     let id: String
@@ -34,6 +47,12 @@ struct AGPChartView: View {
     let emptyMessage: String
     let fixedPlotWidth: CGFloat?
     let usesTightRange: Bool
+    @Environment(\.agpUsesLightPalette) private var lightPaletteRequested
+
+    /// True for the printed report, and for the Statistics screen when it is shown on a light background.
+    private var usesPrintPalette: Bool {
+        presentation == .printableReport || (presentation == .statistics && lightPaletteRequested)
+    }
 
     init(
         points: [GlucoseReportAGPPoint],
@@ -100,7 +119,7 @@ struct AGPChartView: View {
             if showsPlotBorder {
                 plotArea
                     .frame(width: fixedPlotWidth)
-                    .border(ConstantsAppColors.agpPlotBorder, width: ConstantsGlucoseChartSwiftUI.chartPlotBorderLineWidth)
+                    .border(usesPrintPalette ? GlucoseReportColors.rule : ConstantsAppColors.agpPlotBorder, width: ConstantsGlucoseChartSwiftUI.chartPlotBorderLineWidth)
             } else {
                 plotArea
                     .frame(width: fixedPlotWidth)
@@ -320,7 +339,7 @@ struct AGPChartView: View {
     private var axisLabelColor: Color {
         switch presentation {
         case .statistics:
-            return Color(.colorSecondary)
+            return usesPrintPalette ? GlucoseReportColors.secondaryText : Color(.colorSecondary)
         case .landscapeComparison:
             return Color(.colorSecondary)
         case .printableReport:
@@ -336,7 +355,9 @@ struct AGPChartView: View {
         switch presentation {
         case .statistics:
             font = .system(size: ConstantsStatistics.chartAxisLabelFontSize + 1, weight: isObjective ? .bold : .regular)
-            color = isObjective ? ConstantsGlucoseChartSwiftUI.yAxisMainChartObjectiveLabelColor : Color(.colorSecondary)
+            color = usesPrintPalette
+                ? (isObjective ? GlucoseReportColors.primaryText : GlucoseReportColors.secondaryText)
+                : (isObjective ? ConstantsGlucoseChartSwiftUI.yAxisMainChartObjectiveLabelColor : Color(.colorSecondary))
         case .landscapeComparison:
             font = .system(size: 14, weight: isObjective ? .bold : .semibold)
             color = isObjective ? ConstantsGlucoseChartSwiftUI.yAxisMainChartObjectiveLabelColor : ConstantsAppColors.tertiaryText
@@ -358,7 +379,7 @@ struct AGPChartView: View {
 
     private func yAxisGridLineColor(for convertedValue: Double?) -> Color {
         guard let convertedValue else {
-            return presentation == .printableReport ? GlucoseReportColors.rule : ConstantsAppColors.agpYAxisGridLine
+            return usesPrintPalette ? GlucoseReportColors.rule : ConstantsAppColors.agpYAxisGridLine
         }
 
         if isAxisValue(convertedValue, equalTo: converted(GlucoseReportClinicalConstants.timeInRangeLowMgDl)) {
@@ -369,7 +390,7 @@ struct AGPChartView: View {
             return agpHighGridLineColor
         }
 
-        return presentation == .printableReport ? GlucoseReportColors.rule : ConstantsAppColors.agpYAxisGridLine
+        return usesPrintPalette ? GlucoseReportColors.rule : ConstantsAppColors.agpYAxisGridLine
     }
 
     private func isAxisValue(_ value: Double, equalTo comparison: Double) -> Bool {
@@ -377,16 +398,18 @@ struct AGPChartView: View {
     }
 
     private var xAxisGridLineColor: Color {
-        presentation == .printableReport ? GlucoseReportColors.rule : ConstantsAppColors.agpXAxisGridLine
+        usesPrintPalette ? GlucoseReportColors.rule : ConstantsAppColors.agpXAxisGridLine
     }
 
     private var targetFillColor: Color {
-        presentation == .printableReport ? GlucoseReportColors.target.opacity(0.12) : ConstantsAppColors.agpTargetFill
+        usesPrintPalette ? GlucoseReportColors.target.opacity(0.12) : ConstantsAppColors.agpTargetFill
     }
 
     private var agpLowGridLineColor: Color {
         switch presentation {
         case .printableReport:
+            return GlucoseReportColors.low.opacity(0.75)
+        case .statistics where usesPrintPalette:
             return GlucoseReportColors.low.opacity(0.75)
         case .statistics, .landscapeComparison:
             return ConstantsAppColors.statisticsLow.opacity(0.5)
@@ -397,6 +420,8 @@ struct AGPChartView: View {
         switch presentation {
         case .printableReport:
             return GlucoseReportColors.high.opacity(0.75)
+        case .statistics where usesPrintPalette:
+            return Color(red: 0.80, green: 0.52, blue: 0.12).opacity(0.85)
         case .statistics, .landscapeComparison:
             return ConstantsAppColors.statisticsHigh.opacity(0.5)
         }
@@ -407,15 +432,15 @@ struct AGPChartView: View {
     }
 
     private var outerBandColor: Color {
-        presentation == .printableReport ? GlucoseReportColors.agpOuterBand : ConstantsAppColors.agpOuterBand
+        usesPrintPalette ? GlucoseReportColors.agpOuterBand : ConstantsAppColors.agpOuterBand
     }
 
     private var innerBandColor: Color {
-        presentation == .printableReport ? GlucoseReportColors.agpInnerBand : ConstantsAppColors.agpInnerBand
+        usesPrintPalette ? GlucoseReportColors.agpInnerBand : ConstantsAppColors.agpInnerBand
     }
 
     private var medianColor: Color {
-        presentation == .printableReport ? GlucoseReportColors.clinicalBlue : ConstantsAppColors.agpMedian
+        usesPrintPalette ? GlucoseReportColors.clinicalBlue : ConstantsAppColors.agpMedian
     }
 
     private var medianLineWidth: CGFloat {
@@ -445,7 +470,7 @@ struct AGPChartView: View {
     private var emptyMessageColor: Color {
         switch presentation {
         case .statistics:
-            return Color(.colorSecondary)
+            return usesPrintPalette ? GlucoseReportColors.secondaryText : Color(.colorSecondary)
         case .landscapeComparison:
             return ConstantsAppColors.secondaryText
         case .printableReport:

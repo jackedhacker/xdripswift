@@ -349,6 +349,9 @@ struct OnlineHelpButton: View {
     /// The documentation destination to open when the button is selected.
     let topic: OnlineHelpTopic
 
+    /// Fork: lets a light-background screen use a darker tint than the standard toolbar yellow.
+    var tint: Color = ConstantsAppColors.toolbarAction
+
     var body: some View {
         Button {
             OnlineHelp.open(topic) { url in
@@ -357,7 +360,7 @@ struct OnlineHelpButton: View {
         } label: {
             Image(systemName: "questionmark.circle")
         }
-        .tint(ConstantsAppColors.toolbarAction)
+        .tint(tint)
         .accessibilityLabel(Texts_SettingsView.showOnlineHelp)
     }
 }

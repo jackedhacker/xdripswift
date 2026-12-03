@@ -13,7 +13,7 @@ public enum LiveActivityType: Int, CaseIterable, Codable {
     
     // show only styles in the picker; enablement is handled by its own switch
     public static var allCasesForList: [LiveActivityType] {
-        return [.minimal, .normal, .large]
+        return [.minimal, .normal, .large, .calm]
     }
     
     // keep the raw values stable because they are stored in UserDefaults and encoded in activity payloads
@@ -22,6 +22,7 @@ public enum LiveActivityType: Int, CaseIterable, Codable {
     case normal = 1
     case minimal = 2
     case large = 3
+    case calm = 4 // fork: deep green card matching the calm home layout
     
     var description: String {
         switch self {
@@ -33,6 +34,8 @@ public enum LiveActivityType: Int, CaseIterable, Codable {
             return Texts_SettingsView.liveActivityTypeMinimal
         case .large:
             return Texts_SettingsView.liveActivityTypeLarge
+        case .calm:
+            return Texts_SettingsView.liveActivityTypeCalm
         }
     }
     
@@ -46,6 +49,8 @@ public enum LiveActivityType: Int, CaseIterable, Codable {
             return "Minimal"
         case .large:
             return "Large"
+        case .calm:
+            return "Calm"
         }
     }
 }

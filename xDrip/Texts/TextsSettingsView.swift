@@ -123,6 +123,10 @@ class Texts_SettingsView {
         return NSLocalizedString("settingsviews_liveActivityTypeNormal", tableName: filename, bundle: Bundle.main, value: "Normal", comment: "notification settings, live activity size normal")
     }()
     
+    static let liveActivityTypeCalm: String = {
+        return NSLocalizedString("settingsviews_liveActivityTypeCalm", tableName: filename, bundle: Bundle.main, value: "Calm", comment: "notification settings, live activity style matching the calm home layout")
+    }()
+
     static let liveActivityTypeLarge: String = {
         return NSLocalizedString("settingsviews_liveActivityTypeLarge", tableName: filename, bundle: Bundle.main, value: "Large", comment: "notification settings, live activity size large")
     }()

@@ -6,6 +6,7 @@
 //  Copyright © 2025 Johan Degraeve. All rights reserved.
 //
 
+import Charts
 import SwiftUI
 import WidgetKit
 
@@ -204,6 +205,9 @@ struct LiveActivityViewContentState: View {
             }
             .activityBackgroundTint(.black)
 
+        case .calm:
+            CalmLiveActivityView(state: state)
+
         case .disabled:
             EmptyView()
         }
@@ -369,5 +373,219 @@ struct LiveActivitySensorWarmupView: View {
         .lineLimit(1)
         .minimumScaleFactor(scalesToFit ? 0.5 : 1)
         .fixedSize(horizontal: !scalesToFit, vertical: false)
+    }
+}
+
+// MARK: - Calm style (fork)
+
+/// Fork: Lock Screen Live Activity that matches the calm home layout's deep green hero card.
+/// Reading and trend share one row, a range-coloured chart sits below, and the footer shows the
+/// data source and when the last reading arrived. Missing data is left as a visible gap.
+struct CalmLiveActivityView: View {
+    let state: XDripWidgetAttributes.ContentState
+
+    static let background = Color(red: 0.05, green: 0.19, blue: 0.14)
+    static let steadyPill = Color(red: 0.85, green: 0.95, blue: 0.62)
+    static let highPill = Color(red: 0.98, green: 0.80, blue: 0.45)
+    static let lowPill = Color(red: 0.98, green: 0.66, blue: 0.58)
+    static let pillInk = Color(red: 0.07, green: 0.17, blue: 0.13)
+
+    private var isFresh: Bool {
+        guard let date = state.bgReadingDate else { return false }
+        return date > Date().addingTimeInterval(-ConstantsWidgetExtension.bgReadingDateStaleInMinutes)
+    }
+
+    var body: some View {
+        ZStack {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .center, spacing: 10) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(state.bgValueStringInUserChosenUnit())
+                            .font(.system(size: 44, weight: .bold, design: .rounded))
+                            .foregroundStyle(isFresh ? Color.white : Color.white.opacity(0.45))
+                        Text(state.bgUnitString)
+                            .font(.system(size: 19, weight: .medium))
+                            .foregroundStyle(Color.white.opacity(0.85))
+                    }
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+
+                    Spacer(minLength: 6)
+
+                    trendPill
+                }
+
+                CalmLiveActivityChart(state: state)
+                    .frame(height: 62)
+
+                HStack(alignment: .center, spacing: 8) {
+                    Circle()
+                        .fill(state.sensorNoiseIndicatorColor() ?? Color.green)
+                        .frame(width: 10, height: 10)
+                    Text(state.followerPatientName ?? state.dataSourceDescription)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Color.white.opacity(0.92))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 8)
+                    Text("Last reading at \(state.bgReadingDate?.formatted(date: .omitted, time: .shortened) ?? "--:--")")
+                        .font(.system(size: 14))
+                        .foregroundStyle(Color.white.opacity(0.8))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 14)
+
+            if state.warnUserToOpenApp {
+                Text("Please open \(ConstantsHomeView.applicationName)")
+                    .font(.footnote).bold()
+                    .foregroundStyle(Self.pillInk)
+                    .padding(EdgeInsets(top: 6, leading: 10, bottom: 6, trailing: 10))
+                    .background(Capsule().fill(Self.steadyPill))
+            }
+        }
+        .activityBackgroundTint(Self.background)
+        .activitySystemActionForegroundColor(.white)
+    }
+
+    private var trendPill: some View {
+        let (arrow, word) = trendDescription
+        return HStack(spacing: 6) {
+            if !arrow.isEmpty { Text(arrow).fontWeight(.semibold) }
+            Text(word)
+        }
+        .font(.system(size: 17, weight: .medium))
+        .foregroundStyle(Self.pillInk)
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 7)
+        .background(Capsule().fill(pillColor))
+    }
+
+    private var pillColor: Color {
+        guard isFresh, let value = state.bgValueInMgDl else { return Color.white.opacity(0.55) }
+        if value <= state.lowLimitInMgDl { return Self.lowPill }
+        if value >= state.highLimitInMgDl { return Self.highPill }
+        return Self.steadyPill
+    }
+
+    private var trendDescription: (String, String) {
+        guard isFresh else { return ("", "No recent data") }
+        switch state.slopeOrdinal {
+        case 7: return ("\u{2193}\u{2193}", "Falling fast")
+        case 6: return ("\u{2193}", "Falling")
+        case 5: return ("\u{2198}", "Falling slowly")
+        case 4: return ("\u{2192}", "Steady")
+        case 3: return ("\u{2197}", "Rising slowly")
+        case 2: return ("\u{2191}", "Rising")
+        case 1: return ("\u{2191}\u{2191}", "Rising fast")
+        default: return ("", "Unknown")
+        }
+    }
+}
+
+/// Range-coloured glucose line for the calm Live Activity. Readings are grouped into runs of the
+/// same colour band (sharing the boundary point so the line stays continuous), and a gap of more
+/// than 15 minutes starts a new run so missing data shows as a break rather than a straight line.
+struct CalmLiveActivityChart: View {
+    let state: XDripWidgetAttributes.ContentState
+
+    static let hoursToShow: Double = 6
+    private static let maximumGap: TimeInterval = 15 * 60
+
+    private struct Run: Identifiable {
+        let id: Int
+        let color: Color
+        var points: [(date: Date, value: Double)]
+    }
+
+    private var points: [(date: Date, value: Double)] {
+        let start = Date().addingTimeInterval(-Self.hoursToShow * 3600)
+        return zip(state.bgReadingDates, state.bgReadingValues)
+            .filter { $0.0 >= start && $0.1 >= 40 }
+            .map { (date: $0.0, value: $0.1) }
+            .sorted { $0.date < $1.date }
+    }
+
+    private func color(for value: Double) -> Color {
+        if value >= state.urgentHighLimitInMgDl || value <= state.urgentLowLimitInMgDl {
+            return Color(red: 0.95, green: 0.30, blue: 0.25)
+        }
+        if value >= state.highLimitInMgDl || value <= state.lowLimitInMgDl {
+            return Color(red: 0.96, green: 0.72, blue: 0.20)
+        }
+        return Color(red: 0.62, green: 0.86, blue: 0.48)
+    }
+
+    private var runs: [Run] {
+        var result: [Run] = []
+        var previous: (date: Date, value: Double)?
+        for point in points {
+            let pointColor = color(for: point.value)
+            if let last = previous, point.date.timeIntervalSince(last.date) <= Self.maximumGap, var current = result.last {
+                if current.color == pointColor {
+                    current.points.append(point)
+                    result[result.count - 1] = current
+                } else {
+                    result.append(Run(id: result.count, color: pointColor, points: [last, point]))
+                }
+            } else {
+                result.append(Run(id: result.count, color: pointColor, points: [point]))
+            }
+            previous = point
+        }
+        return result
+    }
+
+    private func converted(_ mgDl: Double) -> Double {
+        state.isMgDl ? mgDl : mgDl * ConstantsBloodGlucose.mgDlToMmoll
+    }
+
+    var body: some View {
+        let values = points.map(\.value)
+        let lower = min(state.lowLimitInMgDl - 20, (values.min() ?? 100) - 10)
+        let upper = max(state.highLimitInMgDl + 30, (values.max() ?? 100) + 10)
+        let now = Date()
+
+        Chart {
+            RuleMark(y: .value("Low", converted(state.lowLimitInMgDl)))
+                .lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 4]))
+                .foregroundStyle(Color.white.opacity(0.28))
+            RuleMark(y: .value("High", converted(state.highLimitInMgDl)))
+                .lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 4]))
+                .foregroundStyle(Color.white.opacity(0.28))
+
+            ForEach(runs) { run in
+                ForEach(Array(run.points.enumerated()), id: \.offset) { _, point in
+                    LineMark(
+                        x: .value("Time", point.date),
+                        y: .value("Glucose", converted(point.value)),
+                        series: .value("Run", run.id)
+                    )
+                    .interpolationMethod(.catmullRom)
+                    .lineStyle(StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+                    .foregroundStyle(run.color)
+                }
+            }
+
+            if let last = points.last {
+                PointMark(x: .value("Time", last.date), y: .value("Glucose", converted(last.value)))
+                    .symbolSize(36)
+                    .foregroundStyle(Color.white)
+            }
+        }
+        .chartXScale(domain: now.addingTimeInterval(-Self.hoursToShow * 3600) ... now)
+        .chartYScale(domain: converted(lower) ... converted(upper))
+        .chartYAxis(.hidden)
+        .chartXAxis {
+            AxisMarks(values: .stride(by: .hour, count: 2)) { _ in
+                AxisGridLine(stroke: StrokeStyle(lineWidth: 1, dash: [2, 4]))
+                    .foregroundStyle(Color.white.opacity(0.22))
+            }
+        }
+        .chartLegend(.hidden)
     }
 }

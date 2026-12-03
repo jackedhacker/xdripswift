@@ -43,6 +43,8 @@ struct LiveActivitySettingsPreview: View {
             return 104
         case .large:
             return 160
+        case .calm:
+            return 150
         case .disabled:
             return 0
         }
@@ -53,7 +55,7 @@ struct LiveActivitySettingsPreview: View {
             LiveActivityViewContentState(state: previewState)
                 .frame(maxWidth: .infinity)
                 .frame(height: liveActivityPreviewHeight)
-                .background(.black)
+                .background(liveActivityType == .calm ? CalmLiveActivityView.background : .black)
                 .clipShape(RoundedRectangle(cornerRadius: 22))
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 10)

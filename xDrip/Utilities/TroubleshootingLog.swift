@@ -423,7 +423,7 @@ enum TroubleshootingTherapySource: String, Codable {
 }
 
 enum TroubleshootingLiveActivityMode: String, Codable {
-    case disabled, minimal, normal, large
+    case disabled, minimal, normal, large, calm
 
     init(_ value: LiveActivityType) {
         switch value {
@@ -431,6 +431,7 @@ enum TroubleshootingLiveActivityMode: String, Codable {
         case .minimal: self = .minimal
         case .normal: self = .normal
         case .large: self = .large
+        case .calm: self = .calm
         }
     }
 

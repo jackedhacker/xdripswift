@@ -22,6 +22,8 @@ import OSLog
     @Published private(set) var selectedDateDayName = ""
     @Published private(set) var showBasalFilter = UserDefaults.standard.dataFlowPolicy.showsPumpData
     @Published var datePickerReset = UUID()
+    /// How glucose moved after each meal and workout on the selected day.
+    @Published private(set) var responses: [NSManagedObjectID: LogGlucoseResponse] = [:]
 
     @Published private(set) var showSmallBolusTreatments = UserDefaults.standard.showSmallBolusTreatmentsInList
     @Published private(set) var showBolusTreatments = UserDefaults.standard.showBolusTreatmentsInList
@@ -128,6 +130,7 @@ import OSLog
                 }
                 self.allTreatments = treatments.values.sorted { $0.date > $1.date }
                 self.applyFilters()
+                self.updateResponses()
             } catch is CancellationError {
                 // A newer load owns publication. Keep its data and let the old request finish.
             } catch {
@@ -286,6 +289,22 @@ import OSLog
         }
     }
 
+    /// Works out each meal's and workout's glucose response from the stored readings.
+    private func updateResponses() {
+        let entries = allTreatments.filter { $0.treatmentType.isMealOrWorkout }
+        guard let first = entries.map(\.date).min(), let last = entries.map(\.date).max() else {
+            responses = [:]
+            return
+        }
+        let range = LogGlucoseResponse.readingsRange(forEntriesFrom: first, to: last)
+        let readings = LogGlucoseResponse.readings(coreDataManager: coreDataManager, from: range.from, to: range.to)
+        var result: [NSManagedObjectID: LogGlucoseResponse] = [:]
+        for entry in entries {
+            result[entry.objectID] = LogGlucoseResponse.compute(type: entry.treatmentType, date: entry.date, value: entry.rawValue, readings: readings)
+        }
+        responses = result
+    }
+
     private func updateDayName() {
         let dateFormatter = DateFormatter()
 
@@ -307,12 +326,18 @@ import OSLog
 
 enum TreatmentEditorState: Identifiable {
     case add
+    case addMeal
+    case addWorkout
     case edit(TreatmentSnapshot)
 
     var id: String {
         switch self {
         case .add:
             return "add"
+        case .addMeal:
+            return "addMeal"
+        case .addWorkout:
+            return "addWorkout"
         case .edit(let treatment):
             return treatment.objectID.uriRepresentation().absoluteString
         }
@@ -369,7 +394,7 @@ struct TreatmentSnapshot: Hashable {
     }
 
     var typeText: String {
-        treatmentType.asString()
+        LogEntryText.title(type: treatmentType, notes: notes)
     }
 
     var timeString: String {
@@ -378,6 +403,8 @@ struct TreatmentSnapshot: Hashable {
 
     var valueText: String? {
         switch treatmentType {
+        case .Carbs where rawValue <= 0:
+            return nil
         case .BgCheck:
             return rawValue.mgDlToMmolAndToString(mgDl: UserDefaults.standard.bloodGlucoseUnitIsMgDl)
         case .SiteChange, .SensorStart, .PumpBatteryChange, .Note:
@@ -389,6 +416,8 @@ struct TreatmentSnapshot: Hashable {
 
     var unitText: String? {
         switch treatmentType {
+        case .Carbs where rawValue <= 0:
+            return nil
         case .SiteChange, .SensorStart, .PumpBatteryChange, .Note:
             return nil
         default:

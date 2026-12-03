@@ -20,48 +20,37 @@ struct TreatmentEditorContainerView: View {
         NavigationStack {
             switch editorState {
             case .add:
-                List {
-                    Section(Texts_TreatmentsView.treatmentType) {
-                        ForEach(TreatmentEditorViewModel.supportedTreatmentTypes, id: \.rawValue) { treatmentType in
-                            NavigationLink {
-                                TreatmentEditorScreen(
-                                    coreDataManager: coreDataManager,
-                                    treatmentToEdit: nil,
-                                    initialType: treatmentType,
-                                    onSave: onSave
-                                )
-                            } label: {
-                                HStack(spacing: 12) {
-                                    treatmentType.iconView()
-                                        .frame(width: 24)
-                                        .accessibilityHidden(true)
-                                    Text(treatmentType.asString())
-                                        .foregroundStyle(ConstantsAppColors.rowTitleText)
-                                }
-                            }
-                        }
+                LogAddChooserView(
+                    coreDataManager: coreDataManager,
+                    onSave: onSave,
+                    onCancel: onCancel,
+                    moreDestination: { treatmentType in
+                        AnyView(TreatmentEditorScreen(
+                            coreDataManager: coreDataManager,
+                            treatmentToEdit: nil,
+                            initialType: treatmentType,
+                            onSave: onSave
+                        ))
                     }
-                }
-                .listStyle(.insetGrouped)
-                .ipadReadableContentWidth(720)
-                .navigationTitle(Texts_TreatmentsView.addTreatmentTitle)
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .navigationBarLeading) {
-                        Button(Texts_Common.Cancel, action: onCancel)
-                            .foregroundStyle(ConstantsAppColors.toolbarNeutralAction)
-                    }
-                }
+                )
+            case .addMeal:
+                LogEntryEditorView(coreDataManager: coreDataManager, kind: .meal, entry: nil, onSave: onSave, onCancel: onCancel)
+            case .addWorkout:
+                LogEntryEditorView(coreDataManager: coreDataManager, kind: .workout, entry: nil, onSave: onSave, onCancel: onCancel)
             case .edit(let treatment):
                 // A stale or deleted row must not open an empty editor in add mode.
                 if let entry = TreatmentEntryAccessor(coreDataManager: coreDataManager)
                     .getTreatment(objectID: treatment.objectID), !entry.isDeleted, !entry.treatmentdeleted {
+                    if let kind = LogEntryKind(type: entry.treatmentType) {
+                        LogEntryEditorView(coreDataManager: coreDataManager, kind: kind, entry: entry, onSave: onSave, onCancel: onCancel)
+                    } else {
                     TreatmentEditorScreen(
                         coreDataManager: coreDataManager,
                         treatmentToEdit: entry,
                         onSave: onSave,
                         onCancel: onCancel
                     )
+                    }
                 } else {
                     Text(Texts_TreatmentsView.noTreatmentsToShow)
                         .navigationTitle(Texts_TreatmentsView.editTreatmentTitle)

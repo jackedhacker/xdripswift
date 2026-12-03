@@ -36,44 +36,38 @@ enum CalmHomePalette {
 
 // MARK: - Activity items
 
-/// One row in the activity log, built from a treatment entry.
+/// One row in the meals & workouts card, built from a treatment entry.
 struct CalmHomeActivityItem: Identifiable {
     let id: String
     let date: Date
     let title: String
     let subtitle: String
     let systemImage: String
+    let snapshot: TreatmentSnapshot
+    let response: LogGlucoseResponse?
 
-    /// Loads the most recent user-visible treatments. Automatic basal and temp basal rows are
-    /// skipped because they would flood the log for loop users.
+    /// Loads the most recent meals and workouts from the last 48 hours, with how glucose moved
+    /// after each one.
     static func load(coreDataManager: CoreDataManager, limit: Int = 5) -> [CalmHomeActivityItem] {
         let accessor = TreatmentEntryAccessor(coreDataManager: coreDataManager)
-        let entries = accessor.getLatestTreatments(limit: 60, howOld: 60 * 60 * 48)
-
-        return entries
-            .filter { !$0.treatmentdeleted && $0.treatmentType != .Basal && $0.treatmentType != .AutomaticBasal }
+        let entries = accessor.getLatestTreatments(limit: 200, howOld: 60 * 60 * 48)
+            .filter { !$0.treatmentdeleted && $0.treatmentType.isMealOrWorkout }
             .prefix(limit)
-            .map { entry in
-                CalmHomeActivityItem(
-                    id: entry.id,
-                    date: entry.date,
-                    title: entry.treatmentType.asString(),
-                    subtitle: makeSubtitle(for: entry),
-                    systemImage: makeSystemImage(for: entry.treatmentType)
-                )
-            }
-    }
 
-    private static func makeSubtitle(for entry: TreatmentEntry) -> String {
-        let notes = entry.notes?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard let first = entries.map(\.date).min(), let last = entries.map(\.date).max() else { return [] }
+        let range = LogGlucoseResponse.readingsRange(forEntriesFrom: first, to: last)
+        let readings = LogGlucoseResponse.readings(coreDataManager: coreDataManager, from: range.from, to: range.to)
 
-        switch entry.treatmentType {
-        case .Note, .SiteChange, .SensorStart, .PumpBatteryChange:
-            return notes
-        default:
-            let value = entry.value.formatted(.number.precision(.fractionLength(0...2)))
-            let amount = "\(value) \(entry.treatmentType.unit())".trimmingCharacters(in: .whitespaces)
-            return notes.isEmpty ? amount : "\(amount) · \(notes)"
+        return entries.map { entry in
+            CalmHomeActivityItem(
+                id: entry.id + "\(entry.date.timeIntervalSince1970)",
+                date: entry.date,
+                title: LogEntryText.title(type: entry.treatmentType, notes: entry.notes),
+                subtitle: LogEntryText.amount(type: entry.treatmentType, value: entry.value) ?? "",
+                systemImage: makeSystemImage(for: entry.treatmentType),
+                snapshot: TreatmentSnapshot(treatmentEntry: entry),
+                response: LogGlucoseResponse.compute(type: entry.treatmentType, date: entry.date, value: entry.value, readings: readings)
+            )
         }
     }
 
@@ -84,7 +78,7 @@ struct CalmHomeActivityItem: Identifiable {
         case .Carbs:
             return "fork.knife"
         case .Exercise:
-            return "figure.walk"
+            return "figure.run"
         case .BgCheck:
             return "drop"
         case .SiteChange:
@@ -102,6 +96,28 @@ struct CalmHomeActivityItem: Identifiable {
 }
 
 // MARK: - Week summary
+
+/// A meal or workout shown as a small icon on the home trend chart.
+struct CalmChartMarker: Identifiable {
+    let id: String
+    let date: Date
+    let isMeal: Bool
+    let title: String
+
+    static func load(coreDataManager: CoreDataManager) -> [CalmChartMarker] {
+        TreatmentEntryAccessor(coreDataManager: coreDataManager)
+            .getLatestTreatments(limit: 200, howOld: 60 * 60 * 25)
+            .filter { !$0.treatmentdeleted && $0.treatmentType.isMealOrWorkout }
+            .map {
+                CalmChartMarker(
+                    id: $0.id + "\($0.date.timeIntervalSince1970)",
+                    date: $0.date,
+                    isMeal: $0.treatmentType == .Carbs,
+                    title: LogEntryText.title(type: $0.treatmentType, notes: $0.notes)
+                )
+            }
+    }
+}
 
 /// Time in range for one calendar day, for the home screen's "Last 7 days" strip.
 struct CalmDaySummary: Identifiable {
@@ -163,11 +179,12 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
     let showsSensor: Bool
     let dataSourceTitle: String
     let activity: [CalmHomeActivityItem]
+    let markers: [CalmChartMarker]
     let week: [CalmDaySummary]
     let isScreenLocked: Bool
     let snoozeSystemImage: String
     let actions: RootHomeActions
-    let addEntry: () -> Void
+    let openLog: (TreatmentEditorState) -> Void
     @ViewBuilder let banner: () -> Banner
     @ViewBuilder let therapy: () -> Therapy
 
@@ -382,7 +399,7 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
 
             rangePicker
 
-            CalmTrendChart(chartState: chartState, isMgDl: isMgDl)
+            CalmTrendChart(chartState: chartState, isMgDl: isMgDl, markers: markers)
                 .frame(height: 200)
 
             HStack {
@@ -636,62 +653,111 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
     private var activityLog: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text("Activity log")
+                Text("Meals & workouts")
                     .font(.system(size: 28, weight: .regular, design: .serif))
                     .foregroundStyle(CalmHomePalette.ink)
-                Spacer()
-                Button(action: addEntry) {
-                    Label("Add entry", systemImage: "plus")
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Spacer(minLength: 8)
+                Menu {
+                    Button { openLog(.addMeal) } label: { Label("Meal", systemImage: "fork.knife") }
+                    Button { openLog(.addWorkout) } label: { Label("Workout", systemImage: "figure.run") }
+                    Divider()
+                    Button { openLog(.add) } label: { Label("Something else…", systemImage: "ellipsis.circle") }
+                } label: {
+                    Label("Log", systemImage: "plus")
                         .font(.system(size: 15, weight: .medium))
                         .foregroundStyle(CalmHomePalette.ink)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
                         .background(Capsule().strokeBorder(CalmHomePalette.border, lineWidth: 1))
                 }
-                .buttonStyle(.plain)
             }
             .padding(.bottom, 8)
 
             if activity.isEmpty {
-                Text("Nothing logged in the last 48 hours.")
-                    .font(.system(size: 15))
-                    .foregroundStyle(CalmHomePalette.secondaryInk)
-                    .padding(.vertical, 12)
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Log a meal or workout to see how it moves your glucose.")
+                        .font(.system(size: 15))
+                        .foregroundStyle(CalmHomePalette.secondaryInk)
+                    HStack(spacing: 10) {
+                        quickLogButton("Meal", systemImage: "fork.knife") { openLog(.addMeal) }
+                        quickLogButton("Workout", systemImage: "figure.run") { openLog(.addWorkout) }
+                    }
+                }
+                .padding(.vertical, 8)
             } else {
                 ForEach(activity) { item in
-                    activityRow(item)
+                    Button { openLog(.edit(item.snapshot)) } label: { activityRow(item) }
+                        .buttonStyle(.plain)
                     if item.id != activity.last?.id {
                         Divider().overlay(CalmHomePalette.border)
                     }
                 }
+                Button(action: actions.showTreatments) {
+                    HStack(spacing: 4) {
+                        Text("See full log")
+                        Image(systemName: "arrow.right")
+                    }
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(CalmHomePalette.line)
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 8)
             }
         }
         .padding(.top, 6)
     }
 
+    private func quickLogButton(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(CalmHomePalette.ink)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 14)
+                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(CalmHomePalette.sageTile))
+        }
+        .buttonStyle(.plain)
+    }
+
     private func activityRow(_ item: CalmHomeActivityItem) -> some View {
-        HStack(spacing: 14) {
+        HStack(alignment: .top, spacing: 14) {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(CalmHomePalette.sageTile)
+                .fill(item.snapshot.treatmentType == .Carbs ? CalmHomePalette.sandTile : CalmHomePalette.sageTile)
                 .frame(width: 50, height: 50)
                 .overlay(Image(systemName: item.systemImage).font(.system(size: 19)).foregroundStyle(CalmHomePalette.ink))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.title)
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(CalmHomePalette.ink)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(item.title)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(CalmHomePalette.ink)
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    Text(activityTime(item.date))
+                        .font(.system(size: 15))
+                        .foregroundStyle(CalmHomePalette.secondaryInk)
+                }
                 if !item.subtitle.isEmpty {
                     Text(item.subtitle)
-                        .font(.system(size: 15))
+                        .font(.system(size: 14))
                         .foregroundStyle(CalmHomePalette.secondaryInk)
                         .lineLimit(1)
                 }
+                if let response = item.response {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Circle().fill(response.tone.calmColor).frame(width: 7, height: 7)
+                        Text(response.text)
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(CalmHomePalette.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.top, 2)
+                }
             }
-            Spacer()
-            Text(activityTime(item.date))
-                .font(.system(size: 15))
-                .foregroundStyle(CalmHomePalette.secondaryInk)
         }
         .padding(.vertical, 10)
+        .contentShape(Rectangle())
     }
 
     private func activityTime(_ date: Date) -> String {
@@ -789,6 +855,7 @@ struct CalmWaves: Shape {
 struct CalmTrendChart: View {
     let chartState: GlucoseChartState
     let isMgDl: Bool
+    var markers: [CalmChartMarker] = []
 
     @State private var selectedIndex: Int?
 
@@ -862,6 +929,20 @@ struct CalmTrendChart: View {
                     .lineStyle(StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
             }
 
+            ForEach(visibleMarkers(points: points)) { marker in
+                PointMark(x: .value("Time", marker.date), y: .value("Glucose", marker.value))
+                    .symbol {
+                        ZStack {
+                            Circle().fill(Color.white)
+                            Circle().strokeBorder(marker.isMeal ? CalmHomePalette.high : CalmHomePalette.line, lineWidth: 1.5)
+                            Image(systemName: marker.isMeal ? "fork.knife" : "figure.run")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(CalmHomePalette.ink)
+                        }
+                        .frame(width: 20, height: 20)
+                    }
+            }
+
             if let last = points.last, selected == nil {
                 PointMark(x: .value("Time", last.date), y: .value("Glucose", last.value))
                     .symbolSize(90)
@@ -877,6 +958,11 @@ struct CalmTrendChart: View {
                     .foregroundStyle(color(for: selected.value, low: low, high: high))
                     .annotation(position: .top, spacing: 8) {
                         VStack(spacing: 1) {
+                            if let marker = markers.first(where: { abs($0.date.timeIntervalSince(selected.date)) < 8 * 60 }) {
+                                Label(marker.title, systemImage: marker.isMeal ? "fork.knife" : "figure.run")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .lineLimit(1)
+                            }
                             Text(formatted(selected.value))
                                 .font(.system(size: 15, weight: .semibold))
                             Text(selected.date.formatted(date: .omitted, time: .shortened))
@@ -936,6 +1022,23 @@ struct CalmTrendChart: View {
                     .font(.system(size: 14))
                     .foregroundStyle(CalmHomePalette.secondaryInk)
             }
+        }
+    }
+
+    private struct PlacedMarker: Identifiable {
+        let id: String
+        let date: Date
+        let value: Double
+        let isMeal: Bool
+    }
+
+    /// Markers inside the visible range, placed on the glucose line at their time.
+    private func visibleMarkers(points: [Point]) -> [PlacedMarker] {
+        markers.compactMap { marker in
+            guard marker.date >= chartState.startDate, marker.date <= chartState.endDate,
+                  let nearest = points.min(by: { abs($0.date.timeIntervalSince(marker.date)) < abs($1.date.timeIntervalSince(marker.date)) }),
+                  abs(nearest.date.timeIntervalSince(marker.date)) < 20 * 60 else { return nil }
+            return PlacedMarker(id: marker.id, date: marker.date, value: nearest.value, isMeal: marker.isMeal)
         }
     }
 

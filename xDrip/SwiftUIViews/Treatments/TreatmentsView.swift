@@ -107,7 +107,7 @@ struct TreatmentsListView: View {
                 }
             }
             .animation(.easeInOut(duration: 0.2), value: showScrollToTopButton)
-            .navigationTitle(Texts_TreatmentsView.treatmentsTitle)
+            .navigationTitle("Log")
             .navigationBarTitleDisplayMode(.large)
             .colorScheme(.dark)
             .toolbar {
@@ -164,7 +164,7 @@ struct TreatmentsListView: View {
                     )
                     .font(.headline)
 
-                    Text("\(viewModel.filteredTreatments.count) \(Texts_TreatmentsView.treatmentsTitle.lowercased())")
+                    Text("\(viewModel.filteredTreatments.count) entries")
                         .font(.subheadline)
                         .foregroundStyle(Color(.colorSecondary))
                 }
@@ -215,7 +215,7 @@ struct TreatmentsListView: View {
                 }
                 .listRowBackground(Color(.secondarySystemGroupedBackground))
             } else {
-                Text(Texts_TreatmentsView.noTreatmentsToShow)
+                Text("Nothing logged on this day. Tap + to add a meal or workout.")
                     .foregroundStyle(Color(.colorSecondary))
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
@@ -233,11 +233,11 @@ struct TreatmentsListView: View {
             Button {
                 onSelectTreatment(treatment)
             } label: {
-                TreatmentRowView(treatment: treatment)
+                TreatmentRowView(treatment: treatment, response: viewModel.responses[treatment.objectID])
             }
             .buttonStyle(.plain)
         } else {
-            TreatmentRowView(treatment: treatment)
+            TreatmentRowView(treatment: treatment, response: viewModel.responses[treatment.objectID])
         }
     }
 }
@@ -361,8 +361,26 @@ private struct TreatmentsControlsCard: View {
 /// One treatment row using the same symbols and units as the glucose chart.
 private struct TreatmentRowView: View {
     let treatment: TreatmentSnapshot
+    var response: LogGlucoseResponse?
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            mainRow
+            if let response {
+                HStack(spacing: 6) {
+                    Circle().fill(response.tone.darkColor).frame(width: 6, height: 6)
+                    Text(response.text)
+                        .font(.subheadline)
+                        .foregroundStyle(Color(.colorSecondary))
+                        .lineLimit(2)
+                }
+                .padding(.leading, 2)
+            }
+        }
+        .padding(.vertical, response == nil ? 0 : 2)
+    }
+
+    private var mainRow: some View {
         HStack(spacing: 12) {
             // Keep equal gaps around the symbol without hidden padding from a fixed time width.
             HStack(spacing: 8) {

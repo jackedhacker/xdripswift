@@ -1,0 +1,619 @@
+//
+//  LogEntryViews.swift
+//  xdrip
+//
+//  Fork: meal and workout logging for people who don't use insulin. Meals are stored as Carbs
+//  entries (value = grams, 0 when not counted, notes = meal name) and workouts as Exercise
+//  entries (value = minutes, notes = workout type), so Nightscout sync and the existing
+//  Treatments model keep working unchanged.
+//
+
+import Foundation
+import SwiftUI
+import OSLog
+
+// MARK: - Display names
+
+extension TreatmentType {
+    /// Meals and workouts read as what they are, not as "Carbs" and "Exercise".
+    var logDisplayName: String {
+        switch self {
+        case .Carbs: return "Meal"
+        case .Exercise: return "Workout"
+        default: return asString()
+        }
+    }
+
+    var isMealOrWorkout: Bool {
+        self == .Carbs || self == .Exercise
+    }
+}
+
+enum LogEntryText {
+    /// Title for a meal or workout row: the name the user typed, falling back to Meal / Workout.
+    static func title(type: TreatmentType, notes: String?) -> String {
+        let trimmed = notes?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if type.isMealOrWorkout, !trimmed.isEmpty { return trimmed }
+        return type.logDisplayName
+    }
+
+    /// "45 g carbs" / "30 min", or nil when there's nothing to show.
+    static func amount(type: TreatmentType, value: Double) -> String? {
+        switch type {
+        case .Carbs:
+            return value > 0 ? "\(value.formatted(.number.precision(.fractionLength(0...1)))) g carbs" : nil
+        case .Exercise:
+            return value > 0 ? LogGlucoseResponse.durationText(minutes: Int(value.rounded())) : nil
+        default:
+            return nil
+        }
+    }
+}
+
+// MARK: - Glucose response
+
+/// How glucose moved after a meal or workout, worked out from the readings already stored.
+struct LogGlucoseResponse: Hashable {
+    enum Tone: Hashable { case good, high, low, neutral }
+
+    let summary: String
+    let detail: String?
+    let tone: Tone
+
+    var text: String {
+        [summary, detail].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    typealias Reading = (date: Date, value: Double)
+
+    /// Meals are followed for 3 hours; workouts for their length plus an hour.
+    static let mealWindow: TimeInterval = 3 * 3600
+
+    /// Readings in mg/dL between two dates, oldest first, ignoring sensor error values.
+    static func readings(coreDataManager: CoreDataManager, from: Date, to: Date) -> [Reading] {
+        BgReadingsAccessor(coreDataManager: coreDataManager)
+            .getBgReadings(from: from, to: to, on: coreDataManager.mainManagedObjectContext)
+            .filter { $0.calculatedValue >= 40 }
+            .map { (date: $0.timeStamp, value: $0.calculatedValue) }
+    }
+
+    /// Fetch window that covers every response for entries between these dates.
+    static func readingsRange(forEntriesFrom first: Date, to last: Date) -> (from: Date, to: Date) {
+        (first.addingTimeInterval(-30 * 60), last.addingTimeInterval(5 * 3600))
+    }
+
+    static func compute(type: TreatmentType, date: Date, value: Double, readings: [Reading], now: Date = Date()) -> LogGlucoseResponse? {
+        guard type.isMealOrWorkout, date <= now else { return nil }
+
+        let baselineCandidates = readings.filter {
+            $0.date >= date.addingTimeInterval(-20 * 60) && $0.date <= date.addingTimeInterval(5 * 60)
+        }
+        guard let baseline = baselineCandidates.min(by: {
+            abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date))
+        }) else { return nil }
+
+        let windowLength = type == .Carbs ? mealWindow : max(value, 0) * 60 + 3600
+        let end = date.addingTimeInterval(windowLength)
+        let window = readings.filter { $0.date > baseline.date && $0.date <= end }.sorted { $0.date < $1.date }
+        let complete = now >= end
+
+        guard let peak = window.max(by: { $0.value < $1.value }),
+              let nadir = window.min(by: { $0.value < $1.value }) else {
+            return complete ? nil : LogGlucoseResponse(summary: "Watching your response…", detail: nil, tone: .neutral)
+        }
+
+        let prefix = complete ? "" : "So far: "
+        let high = highLimit
+        let low = lowLimit
+        let threshold = 15.0
+
+        if type == .Carbs {
+            let rise = peak.value - baseline.value
+            let summary: String
+            if rise < threshold {
+                summary = prefix + "Stayed steady (\(signedDelta(rise)))"
+            } else {
+                let minutes = Int(peak.date.timeIntervalSince(date) / 60)
+                summary = prefix + "Peaked at \(format(peak.value)) (+\(formatDelta(rise))) after \(durationText(minutes: minutes))"
+            }
+
+            if nadir.value < low, nadir.date > peak.date {
+                return LogGlucoseResponse(summary: summary, detail: "dipped to \(format(nadir.value)) after", tone: .low)
+            }
+            if peak.value > high {
+                if let back = window.first(where: { $0.date > peak.date && $0.value <= high }) {
+                    return LogGlucoseResponse(summary: summary, detail: "back in range by \(back.date.formatted(date: .omitted, time: .shortened))", tone: .high)
+                }
+                return LogGlucoseResponse(summary: summary, detail: complete ? "still above range after 3 hr" : nil, tone: .high)
+            }
+            return LogGlucoseResponse(summary: summary, detail: rise < threshold ? nil : "stayed in range", tone: .good)
+        }
+
+        // Workout: most drop, but hard efforts can push glucose up.
+        let drop = baseline.value - nadir.value
+        let rise = peak.value - baseline.value
+        let summary: String
+        if drop >= threshold, drop >= rise {
+            summary = prefix + "Dropped \(formatDelta(drop)) to \(format(nadir.value))"
+        } else if rise >= threshold {
+            summary = prefix + "Rose \(formatDelta(rise)) to \(format(peak.value))"
+        } else {
+            summary = prefix + "Stayed steady"
+        }
+
+        if nadir.value < low {
+            return LogGlucoseResponse(summary: summary, detail: "went below range", tone: .low)
+        }
+        if peak.value > high {
+            return LogGlucoseResponse(summary: summary, detail: "went above range", tone: .high)
+        }
+        return LogGlucoseResponse(summary: summary, detail: nil, tone: .good)
+    }
+
+    // MARK: Formatting
+
+    private static var isMgDl: Bool { UserDefaults.standard.bloodGlucoseUnitIsMgDl }
+
+    private static var highLimit: Double {
+        let value = UserDefaults.standard.highMarkValue
+        return value > 0 ? value : ConstantsBGGraphBuilder.defaultHighMarkInMgdl
+    }
+
+    private static var lowLimit: Double {
+        let value = UserDefaults.standard.lowMarkValue
+        return value > 0 ? value : ConstantsBGGraphBuilder.defaultLowMarkInMgdl
+    }
+
+    static func format(_ mgDl: Double) -> String {
+        isMgDl
+            ? mgDl.formatted(.number.precision(.fractionLength(0)))
+            : (mgDl * ConstantsBloodGlucose.mgDlToMmoll).formatted(.number.precision(.fractionLength(1)))
+    }
+
+    static func formatDelta(_ mgDl: Double) -> String {
+        format(abs(mgDl))
+    }
+
+    static func signedDelta(_ mgDl: Double) -> String {
+        (mgDl < 0 ? "−" : "+") + formatDelta(mgDl)
+    }
+
+    static func durationText(minutes: Int) -> String {
+        let minutes = max(minutes, 0)
+        if minutes < 60 { return "\(minutes) min" }
+        let hours = minutes / 60
+        let rest = minutes % 60
+        return rest == 0 ? "\(hours) hr" : "\(hours) hr \(rest) min"
+    }
+}
+
+extension LogGlucoseResponse.Tone {
+    /// Colour used on the dark Log tab.
+    var darkColor: Color {
+        switch self {
+        case .good: return Color(red: 0.62, green: 0.86, blue: 0.48)
+        case .high: return Color(red: 0.96, green: 0.72, blue: 0.20)
+        case .low: return Color(red: 0.98, green: 0.50, blue: 0.42)
+        case .neutral: return Color(.colorTertiary)
+        }
+    }
+
+    /// Colour used on the cream calm home.
+    var calmColor: Color {
+        switch self {
+        case .good: return CalmHomePalette.line
+        case .high: return CalmHomePalette.high
+        case .low: return CalmHomePalette.low
+        case .neutral: return CalmHomePalette.secondaryInk
+        }
+    }
+}
+
+// MARK: - Add chooser
+
+/// First screen of the add flow: big Meal and Workout buttons, with everything else under More.
+struct LogAddChooserView: View {
+    let coreDataManager: CoreDataManager
+    let onSave: () -> Void
+    let onCancel: () -> Void
+    let moreDestination: (TreatmentType) -> AnyView
+
+    static let moreTypes: [TreatmentType] = TreatmentEditorViewModel.supportedTreatmentTypes.filter { !$0.isMealOrWorkout }
+
+    @State private var pushedKind: LogEntryKind?
+
+    var body: some View {
+        List {
+            Section {
+                HStack(spacing: 12) {
+                    bigButton(kind: .meal)
+                    bigButton(kind: .workout)
+                }
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+            }
+
+            Section("More") {
+                ForEach(Self.moreTypes, id: \.rawValue) { type in
+                    NavigationLink {
+                        moreDestination(type)
+                    } label: {
+                        HStack(spacing: 12) {
+                            type.iconView()
+                                .frame(width: 24)
+                                .accessibilityHidden(true)
+                            Text(type.asString())
+                                .foregroundStyle(ConstantsAppColors.rowTitleText)
+                        }
+                    }
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .ipadReadableContentWidth(720)
+        .navigationTitle("Log")
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(isPresented: Binding(get: { pushedKind != nil }, set: { if !$0 { pushedKind = nil } })) {
+            if let pushedKind {
+                LogEntryEditorView(coreDataManager: coreDataManager, kind: pushedKind, entry: nil, onSave: onSave, onCancel: nil)
+            }
+        }
+        .toolbar {
+            ToolbarItem(placement: .navigationBarLeading) {
+                Button(Texts_Common.Cancel, action: onCancel)
+                    .foregroundStyle(ConstantsAppColors.toolbarNeutralAction)
+            }
+        }
+    }
+
+    private func bigButton(kind: LogEntryKind) -> some View {
+        Button {
+            pushedKind = kind
+        } label: {
+            VStack(spacing: 10) {
+                Image(systemName: kind.systemImage)
+                    .font(.system(size: 28, weight: .medium))
+                    .foregroundStyle(kind.tint)
+                Text(kind.title)
+                    .font(.headline)
+                    .foregroundStyle(Color(.colorPrimary))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 24)
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Meal / workout editor
+
+enum LogEntryKind {
+    case meal
+    case workout
+
+    init?(type: TreatmentType) {
+        switch type {
+        case .Carbs: self = .meal
+        case .Exercise: self = .workout
+        default: return nil
+        }
+    }
+
+    var treatmentType: TreatmentType { self == .meal ? .Carbs : .Exercise }
+    var title: String { self == .meal ? "Meal" : "Workout" }
+    var systemImage: String { self == .meal ? "fork.knife" : "figure.run" }
+    var tint: Color { self == .meal ? ConstantsGlucoseChart.carbsTreatmentColor : TreatmentType.Exercise.iconColor }
+}
+
+struct LogEntryEditorView: View {
+    let coreDataManager: CoreDataManager
+    let kind: LogEntryKind
+    let entry: TreatmentEntry?
+    let onSave: () -> Void
+    let onCancel: (() -> Void)?
+
+    @State private var name: String
+    @State private var amountText: String
+    @State private var date: Date
+    @State private var recentNames: [String] = []
+    @State private var showsDeleteConfirmation = false
+    @FocusState private var focusedField: Field?
+
+    private enum Field { case name, amount }
+
+    private static let mealSuggestions = ["Breakfast", "Lunch", "Dinner", "Snack"]
+    private static let workoutTypes = ["Walk", "Run", "Strength", "Cycle", "Yoga", "Swim", "Sport"]
+    private static let workoutMinutes = [15, 30, 45, 60, 90]
+    private let log = OSLog(subsystem: ConstantsLog.subSystem, category: ConstantsLog.categoryApplicationDataTreatments)
+
+    init(coreDataManager: CoreDataManager, kind: LogEntryKind, entry: TreatmentEntry?, onSave: @escaping () -> Void, onCancel: (() -> Void)?) {
+        self.coreDataManager = coreDataManager
+        self.kind = kind
+        self.entry = entry
+        self.onSave = onSave
+        self.onCancel = onCancel
+        _name = State(initialValue: entry?.notes ?? (kind == .workout ? "Walk" : ""))
+        _amountText = State(initialValue: entry.map { $0.value > 0 ? $0.value.stringWithoutTrailingZeroes : "" } ?? (kind == .workout ? "30" : ""))
+        _date = State(initialValue: entry?.date ?? Date())
+    }
+
+    private var isEditing: Bool { entry != nil }
+    private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var amount: Double? {
+        let trimmed = amountText.trimmingCharacters(in: .whitespaces)
+        if trimmed.isEmpty { return nil }
+        guard let value = trimmed.toDouble(), value.isFinite, value >= 0 else { return nil }
+        return value
+    }
+    private var amountIsInvalid: Bool {
+        !amountText.trimmingCharacters(in: .whitespaces).isEmpty && amount == nil
+    }
+    private var latestDate: Date { Date().addingTimeInterval(TreatmentEditorViewModel.maximumFutureTreatmentInterval) }
+
+    private var canSave: Bool {
+        guard !amountIsInvalid, date <= latestDate else { return false }
+        switch kind {
+        case .meal: return !trimmedName.isEmpty || (amount ?? 0) > 0
+        case .workout: return (amount ?? 0) > 0 && (amount ?? 0) <= 24 * 60
+        }
+    }
+
+    var body: some View {
+        Form {
+            if kind == .meal { mealSection } else { workoutSection }
+
+            Section {
+                DatePicker("Time", selection: $date, in: ...latestDate, displayedComponents: [.date, .hourAndMinute])
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        timeChip("Now", minutesAgo: 0)
+                        timeChip("15 min ago", minutesAgo: 15)
+                        timeChip("30 min ago", minutesAgo: 30)
+                        timeChip("1 hr ago", minutesAgo: 60)
+                        timeChip("2 hr ago", minutesAgo: 120)
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+
+            if isEditing {
+                Section {
+                    Button(role: .destructive) {
+                        showsDeleteConfirmation = true
+                    } label: {
+                        Text("Delete \(kind.title.lowercased())")
+                    }
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .colorScheme(.dark)
+        .ipadReadableContentWidth(720)
+        .navigationTitle(isEditing ? "Edit \(kind.title.lowercased())" : kind.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if let onCancel {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button(Texts_Common.Cancel, action: onCancel)
+                        .foregroundStyle(ConstantsAppColors.toolbarNeutralAction)
+                }
+            }
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button("Save") { if save() { onSave() } }
+                    .tint(ConstantsAppColors.toolbarAction)
+                    .fontWeight(.semibold)
+                    .disabled(!canSave)
+            }
+        }
+        .confirmationDialog("Delete this \(kind.title.lowercased())?", isPresented: $showsDeleteConfirmation, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) { if delete() { onSave() } }
+        }
+        .onAppear {
+            if kind == .meal {
+                recentNames = loadRecentMealNames()
+                if !isEditing { focusedField = .name }
+            }
+        }
+    }
+
+    // MARK: Sections
+
+    private var mealSection: some View {
+        Section {
+            TextField("What did you eat?", text: $name)
+                .focused($focusedField, equals: .name)
+                .textInputAutocapitalization(.sentences)
+                .submitLabel(.done)
+
+            let suggestions = (recentNames + Self.mealSuggestions).reduce(into: [String]()) { result, item in
+                if !result.contains(where: { $0.caseInsensitiveCompare(item) == .orderedSame }) { result.append(item) }
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(suggestions.prefix(10), id: \.self) { suggestion in
+                        chip(suggestion, isSelected: trimmedName.caseInsensitiveCompare(suggestion) == .orderedSame) {
+                            name = suggestion
+                        }
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+
+            LabeledContent("Carbs") {
+                HStack(spacing: 6) {
+                    TextField("Optional", text: $amountText)
+                        .focused($focusedField, equals: .amount)
+                        .keyboardType(.decimalPad)
+                        .multilineTextAlignment(.trailing)
+                    Text("g").foregroundStyle(Color(.colorTertiary))
+                }
+            }
+        } footer: {
+            if amountIsInvalid {
+                Text(Texts_TreatmentsView.invalidValueMessage).foregroundStyle(Color(.systemRed))
+            } else {
+                Text("A name is enough. Add carbs only if you know them.")
+            }
+        }
+    }
+
+    private var workoutSection: some View {
+        Section {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(Self.workoutTypes, id: \.self) { type in
+                        chip(type, isSelected: trimmedName.caseInsensitiveCompare(type) == .orderedSame) { name = type }
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+
+            TextField("Workout", text: $name)
+                .textInputAutocapitalization(.sentences)
+
+            LabeledContent("Duration") {
+                HStack(spacing: 6) {
+                    TextField("0", text: $amountText)
+                        .focused($focusedField, equals: .amount)
+                        .keyboardType(.numberPad)
+                        .multilineTextAlignment(.trailing)
+                    Text("min").foregroundStyle(Color(.colorTertiary))
+                }
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(Self.workoutMinutes, id: \.self) { minutes in
+                        chip(LogGlucoseResponse.durationText(minutes: minutes), isSelected: amount == Double(minutes)) {
+                            amountText = "\(minutes)"
+                        }
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        } footer: {
+            if amountIsInvalid {
+                Text(Texts_TreatmentsView.invalidValueMessage).foregroundStyle(Color(.systemRed))
+            }
+        }
+    }
+
+    private func timeChip(_ title: String, minutesAgo: Int) -> some View {
+        let target = Date().addingTimeInterval(-Double(minutesAgo) * 60)
+        return chip(title, isSelected: abs(date.timeIntervalSince(target)) < 60) { date = target }
+    }
+
+    private func chip(_ title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.subheadline.weight(isSelected ? .semibold : .regular))
+                .foregroundStyle(isSelected ? Color.black : Color(.colorPrimary))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(Capsule().fill(isSelected ? kind.tint : Color(white: 0.2)))
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: Data
+
+    private func loadRecentMealNames() -> [String] {
+        TreatmentEntryAccessor(coreDataManager: coreDataManager)
+            .getLatestTreatments(limit: 300, howOld: 60 * 60 * 24 * 60)
+            .filter { !$0.treatmentdeleted && $0.treatmentType == .Carbs }
+            .compactMap { $0.notes?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .reduce(into: [String]()) { result, item in
+                if !result.contains(where: { $0.caseInsensitiveCompare(item) == .orderedSame }) { result.append(item) }
+            }
+            .prefix(6)
+            .map { $0 }
+    }
+
+    private func save() -> Bool {
+        guard canSave else { return false }
+        let value = amount ?? 0
+        let notes = trimmedName.isEmpty ? nil : trimmedName
+        let type = kind.treatmentType
+
+        if let entry {
+            guard entry.managedObjectContext === coreDataManager.mainManagedObjectContext,
+                  !entry.isDeleted, !entry.treatmentdeleted else { return false }
+            entry.value = value
+            entry.date = date
+            entry.notes = notes
+            entry.uploaded = false
+            guard coreDataManager.saveChanges() else {
+                trace("failed to save an edited log entry", log: log, category: ConstantsLog.categoryApplicationDataTreatments, type: .error)
+                return false
+            }
+            trace(
+                "edited %{public}@ treatment at %{public}@",
+                log: log,
+                category: ConstantsLog.categoryApplicationDataTreatments,
+                type: .info,
+                troubleshooting: .standard(.treatment(.edited(kind: TroubleshootingTreatmentKind(type), treatmentAt: date))),
+                type.asString(),
+                date.description
+            )
+        } else {
+            _ = TreatmentEntry(
+                date: date,
+                value: value,
+                treatmentType: type,
+                nightscoutEventType: nil,
+                enteredBy: ConstantsHomeView.applicationName,
+                notes: notes,
+                nsManagedObjectContext: coreDataManager.mainManagedObjectContext
+            )
+            guard coreDataManager.saveChanges() else {
+                trace("failed to save a new log entry", log: log, category: ConstantsLog.categoryApplicationDataTreatments, type: .error)
+                return false
+            }
+            trace(
+                "added %{public}@ treatment at %{public}@",
+                log: log,
+                category: ConstantsLog.categoryApplicationDataTreatments,
+                type: .info,
+                troubleshooting: .standard(.treatment(.added(kind: TroubleshootingTreatmentKind(type), treatmentAt: date))),
+                type.asString(),
+                date.description
+            )
+        }
+
+        UISelectionFeedbackGenerator().selectionChanged()
+        Self.requestNightscoutSync()
+        return true
+    }
+
+    private func delete() -> Bool {
+        guard let entry, entry.managedObjectContext === coreDataManager.mainManagedObjectContext,
+              !entry.isDeleted, !entry.treatmentdeleted else { return false }
+        entry.treatmentdeleted = true
+        entry.uploaded = false
+        guard coreDataManager.saveChanges() else {
+            trace("failed to save a deleted log entry", log: log, category: ConstantsLog.categoryApplicationDataTreatments, type: .error)
+            return false
+        }
+        trace(
+            "deleted %{public}@ treatment at %{public}@",
+            log: log,
+            category: ConstantsLog.categoryApplicationDataTreatments,
+            type: .info,
+            troubleshooting: .standard(.treatment(.deleted(kind: TroubleshootingTreatmentKind(entry.treatmentType), treatmentAt: entry.date))),
+            entry.treatmentType.asString(),
+            entry.date.description
+        )
+        Self.requestNightscoutSync()
+        return true
+    }
+
+    private static func requestNightscoutSync() {
+        let latest = UserDefaults.standard.timeStampLatestNightscoutSyncRequest ?? Date.distantPast
+        if latest.timeIntervalSinceNow < -ConstantsNightscout.minimiumTimeBetweenTwoTreatmentSyncsInSeconds {
+            UserDefaults.standard.timeStampLatestNightscoutSyncRequest = .now
+            UserDefaults.standard.nightscoutSyncRequired = true
+        }
+    }
+}

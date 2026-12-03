@@ -194,9 +194,11 @@ public class TreatmentEntry: NSManagedObject, Comparable {
 		case .Carbs:
 			dict["eventType"] = "Carbs" // maybe overwritten in next statement
 			dict["carbs"] = self.value
+            if let notes, !notes.isEmpty { dict["notes"] = notes }
 		case .Exercise:
 			dict["eventType"] = "Exercise" // maybe overwritten in next statement
 			dict["duration"] = self.value
+            if let notes, !notes.isEmpty { dict["notes"] = notes }
         case .BgCheck:
             dict["eventType"] = "BG Check" // maybe overwritten in next statement
             dict["glucose"] = self.value

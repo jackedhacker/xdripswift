@@ -519,7 +519,7 @@ struct RootTabView: View {
                     }
                     .tag(Tab.treatments)
                     .tabItem {
-                        tabLabel(title: tabTitles.treatments, systemImage: "list.clipboard.fill")
+                        tabLabel(title: tabTitles.treatments, systemImage: "fork.knife")
                     }
 
                     Group {

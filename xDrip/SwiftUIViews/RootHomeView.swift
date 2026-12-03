@@ -87,6 +87,8 @@ struct RootHomeView: View {
     @AppStorage(UserDefaults.Key.demoModeEnabled.rawValue) private var demoModeEnabled = false
     @AppStorage(UserDefaults.Key.useClassicHomeLayout.rawValue) private var useClassicHomeLayout = false
     @State private var calmActivityItems: [CalmHomeActivityItem] = []
+    @State private var calmChartMarkers: [CalmChartMarker] = []
+    @State private var calmLogEditorState: TreatmentEditorState?
     @State private var calmWeek: [CalmDaySummary] = []
 
     private let actions: RootHomeActions
@@ -323,11 +325,12 @@ struct RootHomeView: View {
             showsSensor: state.visibility.showsSensor,
             dataSourceTitle: state.visibility.showsDataSource ? state.dataSource.title : "",
             activity: calmActivityItems,
+            markers: calmChartMarkers,
             week: calmWeek,
             isScreenLocked: state.isScreenLocked,
             snoozeSystemImage: state.controls.snoozeSystemImage,
             actions: actions,
-            addEntry: actions.showTreatments,
+            openLog: { calmLogEditorState = $0 },
             banner: {
                 if let issue = sensorHealthIssueManager.visibleIssue {
                     SensorHealthBannerView(
@@ -356,6 +359,17 @@ struct RootHomeView: View {
         )
         .onAppear(perform: reloadCalmActivity)
         .onChange(of: state.chartRevision) { _ in reloadCalmActivity() }
+        .sheet(item: $calmLogEditorState) { editorState in
+            TreatmentEditorContainerView(
+                coreDataManager: coreDataManager,
+                editorState: editorState,
+                onSave: {
+                    calmLogEditorState = nil
+                    reloadCalmActivity()
+                },
+                onCancel: { calmLogEditorState = nil }
+            )
+        }
         // The 7-day strip uses the same range as the Time in range tile; refresh it when a tap
         // on that tile switches between standard, tight and user ranges.
         .onChange(of: state.statistics.lowLimitText + state.statistics.highLimitText) { _ in
@@ -366,6 +380,7 @@ struct RootHomeView: View {
 
     private func reloadCalmActivity() {
         calmActivityItems = CalmHomeActivityItem.load(coreDataManager: coreDataManager)
+        calmChartMarkers = CalmChartMarker.load(coreDataManager: coreDataManager)
         calmWeek = CalmDaySummary.load(coreDataManager: coreDataManager)
     }
 

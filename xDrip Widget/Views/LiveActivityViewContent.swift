@@ -466,15 +466,23 @@ struct CalmLiveActivityView: View {
     }
 
     private var pillColor: Color {
-        guard isFresh, let value = state.bgValueInMgDl else { return Color.white.opacity(0.55) }
-        if value <= state.lowLimitInMgDl { return Self.lowPill }
-        if value >= state.highLimitInMgDl { return Self.highPill }
-        return Self.steadyPill
+        Self.pillColor(valueInMgDl: state.bgValueInMgDl, lowLimitInMgDl: state.lowLimitInMgDl, highLimitInMgDl: state.highLimitInMgDl, isFresh: isFresh)
     }
 
     private var trendDescription: (String, String) {
+        Self.trendDescription(slopeOrdinal: state.slopeOrdinal, isFresh: isFresh)
+    }
+
+    static func pillColor(valueInMgDl: Double?, lowLimitInMgDl: Double, highLimitInMgDl: Double, isFresh: Bool) -> Color {
+        guard isFresh, let value = valueInMgDl else { return Color.white.opacity(0.55) }
+        if value <= lowLimitInMgDl { return lowPill }
+        if value >= highLimitInMgDl { return highPill }
+        return steadyPill
+    }
+
+    static func trendDescription(slopeOrdinal: Int, isFresh: Bool) -> (String, String) {
         guard isFresh else { return ("", "No recent data") }
-        switch state.slopeOrdinal {
+        switch slopeOrdinal {
         case 7: return ("\u{2193}\u{2193}", "Falling fast")
         case 6: return ("\u{2193}", "Falling")
         case 5: return ("\u{2198}", "Falling slowly")
@@ -491,10 +499,35 @@ struct CalmLiveActivityView: View {
 /// same colour band (sharing the boundary point so the line stays continuous), and a gap of more
 /// than 15 minutes starts a new run so missing data shows as a break rather than a straight line.
 struct CalmLiveActivityChart: View {
-    let state: XDripWidgetAttributes.ContentState
+    let bgReadingValues: [Double]
+    let bgReadingDates: [Date]
+    let isMgDl: Bool
+    let urgentLowLimitInMgDl: Double
+    let lowLimitInMgDl: Double
+    let highLimitInMgDl: Double
+    let urgentHighLimitInMgDl: Double
+    var hoursToShow: Double = 6
+    var lineWidth: CGFloat = 3
+    var gridStrideHours: Int = 2
 
-    static let hoursToShow: Double = 6
     private static let maximumGap: TimeInterval = 15 * 60
+
+    init(bgReadingValues: [Double], bgReadingDates: [Date], isMgDl: Bool, urgentLowLimitInMgDl: Double, lowLimitInMgDl: Double, highLimitInMgDl: Double, urgentHighLimitInMgDl: Double, hoursToShow: Double = 6, lineWidth: CGFloat = 3, gridStrideHours: Int = 2) {
+        self.bgReadingValues = bgReadingValues
+        self.bgReadingDates = bgReadingDates
+        self.isMgDl = isMgDl
+        self.urgentLowLimitInMgDl = urgentLowLimitInMgDl
+        self.lowLimitInMgDl = lowLimitInMgDl
+        self.highLimitInMgDl = highLimitInMgDl
+        self.urgentHighLimitInMgDl = urgentHighLimitInMgDl
+        self.hoursToShow = hoursToShow
+        self.lineWidth = lineWidth
+        self.gridStrideHours = gridStrideHours
+    }
+
+    init(state: XDripWidgetAttributes.ContentState) {
+        self.init(bgReadingValues: state.bgReadingValues, bgReadingDates: state.bgReadingDates, isMgDl: state.isMgDl, urgentLowLimitInMgDl: state.urgentLowLimitInMgDl, lowLimitInMgDl: state.lowLimitInMgDl, highLimitInMgDl: state.highLimitInMgDl, urgentHighLimitInMgDl: state.urgentHighLimitInMgDl)
+    }
 
     private struct Run: Identifiable {
         let id: Int
@@ -503,18 +536,18 @@ struct CalmLiveActivityChart: View {
     }
 
     private var points: [(date: Date, value: Double)] {
-        let start = Date().addingTimeInterval(-Self.hoursToShow * 3600)
-        return zip(state.bgReadingDates, state.bgReadingValues)
+        let start = Date().addingTimeInterval(-hoursToShow * 3600)
+        return zip(bgReadingDates, bgReadingValues)
             .filter { $0.0 >= start && $0.1 >= 40 }
             .map { (date: $0.0, value: $0.1) }
             .sorted { $0.date < $1.date }
     }
 
     private func color(for value: Double) -> Color {
-        if value >= state.urgentHighLimitInMgDl || value <= state.urgentLowLimitInMgDl {
+        if value >= urgentHighLimitInMgDl || value <= urgentLowLimitInMgDl {
             return Color(red: 0.95, green: 0.30, blue: 0.25)
         }
-        if value >= state.highLimitInMgDl || value <= state.lowLimitInMgDl {
+        if value >= highLimitInMgDl || value <= lowLimitInMgDl {
             return Color(red: 0.96, green: 0.72, blue: 0.20)
         }
         return Color(red: 0.62, green: 0.86, blue: 0.48)
@@ -541,20 +574,20 @@ struct CalmLiveActivityChart: View {
     }
 
     private func converted(_ mgDl: Double) -> Double {
-        state.isMgDl ? mgDl : mgDl * ConstantsBloodGlucose.mgDlToMmoll
+        isMgDl ? mgDl : mgDl * ConstantsBloodGlucose.mgDlToMmoll
     }
 
     var body: some View {
         let values = points.map(\.value)
-        let lower = min(state.lowLimitInMgDl - 20, (values.min() ?? 100) - 10)
-        let upper = max(state.highLimitInMgDl + 30, (values.max() ?? 100) + 10)
+        let lower = min(lowLimitInMgDl - 20, (values.min() ?? 100) - 10)
+        let upper = max(highLimitInMgDl + 30, (values.max() ?? 100) + 10)
         let now = Date()
 
         Chart {
-            RuleMark(y: .value("Low", converted(state.lowLimitInMgDl)))
+            RuleMark(y: .value("Low", converted(lowLimitInMgDl)))
                 .lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 4]))
                 .foregroundStyle(Color.white.opacity(0.28))
-            RuleMark(y: .value("High", converted(state.highLimitInMgDl)))
+            RuleMark(y: .value("High", converted(highLimitInMgDl)))
                 .lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 4]))
                 .foregroundStyle(Color.white.opacity(0.28))
 
@@ -566,7 +599,7 @@ struct CalmLiveActivityChart: View {
                         series: .value("Run", run.id)
                     )
                     .interpolationMethod(.catmullRom)
-                    .lineStyle(StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+                    .lineStyle(StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
                     .foregroundStyle(run.color)
                 }
             }
@@ -577,11 +610,11 @@ struct CalmLiveActivityChart: View {
                     .foregroundStyle(Color.white)
             }
         }
-        .chartXScale(domain: now.addingTimeInterval(-Self.hoursToShow * 3600) ... now)
+        .chartXScale(domain: now.addingTimeInterval(-hoursToShow * 3600) ... now)
         .chartYScale(domain: converted(lower) ... converted(upper))
         .chartYAxis(.hidden)
         .chartXAxis {
-            AxisMarks(values: .stride(by: .hour, count: 2)) { _ in
+            AxisMarks(values: .stride(by: .hour, count: gridStrideHours)) { _ in
                 AxisGridLine(stroke: StrokeStyle(lineWidth: 1, dash: [2, 4]))
                     .foregroundStyle(Color.white.opacity(0.22))
             }

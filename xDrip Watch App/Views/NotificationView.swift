@@ -70,9 +70,12 @@ struct NotificationView: View {
                 .padding(.top, 2)
                 .padding(.bottom, 2)
                 
-            GlucoseChartView(glucoseChartType: .notificationWatch, bgReadingValues: bgReadingValues, bgReadingDates: bgReadingDates, isMgDl: isMgDl ?? true, urgentLowLimitInMgDl: urgentLowLimitInMgDl ?? 60, lowLimitInMgDl: lowLimitInMgDl ?? 70, highLimitInMgDl: highLimitInMgDl ?? 180, urgentHighLimitInMgDl: urgentHighLimitInMgDl ?? 250, liveActivityType: nil, hoursToShowScalingHours: nil, glucoseCircleDiameterScalingHours: nil, overrideChartHeight: nil, overrideChartWidth: nil, highContrast: nil)
+            CalmGlucoseLineChart(bgReadingValues: bgReadingValues ?? [], bgReadingDates: bgReadingDates ?? [], isMgDl: isMgDl ?? true, urgentLowLimitInMgDl: urgentLowLimitInMgDl ?? 60, lowLimitInMgDl: lowLimitInMgDl ?? 70, highLimitInMgDl: highLimitInMgDl ?? 180, urgentHighLimitInMgDl: urgentHighLimitInMgDl ?? 250, hoursToShow: ConstantsGlucoseChartSwiftUI.hoursToShowNotificationWatch, lineWidth: 2.5, gridStrideHours: 1, lastPointSize: 24)
+                .frame(height: ConstantsGlucoseChartSwiftUI.viewHeightNotificationWatch)
+                .padding(.horizontal, 4)
+                .padding(.bottom, 6)
         }
-        .background(ConstantsAlerts.notificationWatchBackgroundColor)
+        .background(CalmPalette.background)
         .padding(.bottom, -15)
     }
     

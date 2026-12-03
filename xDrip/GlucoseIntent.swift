@@ -63,8 +63,7 @@ struct GlucoseIntent: AppIntent {
         return .result(
             value: value,
             dialog: dialogString,
-            view: GlucoseChartView(
-                glucoseChartType: .siriGlucoseIntent,
+            view: CalmGlucoseLineChart(
                 bgReadingValues: bgReadingValues,
                 bgReadingDates: bgReadingDates,
                 isMgDl: isMgDl,
@@ -72,13 +71,12 @@ struct GlucoseIntent: AppIntent {
                 lowLimitInMgDl: UserDefaults.standard.lowMarkValue,
                 highLimitInMgDl: UserDefaults.standard.highMarkValue,
                 urgentHighLimitInMgDl: UserDefaults.standard.urgentHighMarkValue,
-                liveActivityType: nil,
-                hoursToShowScalingHours: nil,
-                glucoseCircleDiameterScalingHours: nil,
-                overrideChartHeight: nil,
-                overrideChartWidth: nil,
-                highContrast: nil
+                hoursToShow: ConstantsGlucoseChartSwiftUI.hoursToShowWidgetSiriGlucoseIntent,
+                gridStrideHours: 1
             )
+            .frame(height: 120)
+            .padding(12)
+            .background(CalmPalette.background)
         )
     }
 }

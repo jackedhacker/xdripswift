@@ -1071,13 +1071,16 @@ public class AlertManager: NSObject {
                 // Reuse the expanded-chart fetch, but retain the thumbnail's shorter history window.
                 let thumbnailStart = Date().addingTimeInterval(-3600 * ConstantsGlucoseChartSwiftUI.hoursToShowNotificationThumbnailImage)
                 let thumbnailReadings = bgReadings.filter { $0.timeStamp >= thumbnailStart }
-                let chart = GlucoseChartView(glucoseChartType: .notificationImageThumbnail,
+                let chart = CalmGlucoseLineChart(
                     bgReadingValues: thumbnailReadings.map(\.finalValue), bgReadingDates: thumbnailReadings.map(\.timeStamp),
                     isMgDl: isMgDl, urgentLowLimitInMgDl: UserDefaults.standard.urgentLowMarkValue,
                     lowLimitInMgDl: UserDefaults.standard.lowMarkValue, highLimitInMgDl: UserDefaults.standard.highMarkValue,
-                    urgentHighLimitInMgDl: UserDefaults.standard.urgentHighMarkValue, liveActivityType: .normal,
-                    hoursToShowScalingHours: nil, glucoseCircleDiameterScalingHours: nil, overrideChartHeight: nil,
-                    overrideChartWidth: nil, highContrast: nil)
+                    urgentHighLimitInMgDl: UserDefaults.standard.urgentHighMarkValue,
+                    hoursToShow: ConstantsGlucoseChartSwiftUI.hoursToShowNotificationThumbnailImage,
+                    lineWidth: 4, gridStrideHours: 0, lastPointSize: 60)
+                    .padding(8)
+                    .frame(width: 120, height: 120)
+                    .background(CalmPalette.background)
                 let imageData = thumbnailReadings.isEmpty ? nil : MainActor.assumeIsolated { ImageRenderer(content: chart).uiImage?.pngData() }
                 if let imageData {
                     let thumbnailURL = URL.documentsDirectory.appendingPathComponent("\(ConstantsGlucoseChartSwiftUI.filenameNotificationThumbnailImage).png")

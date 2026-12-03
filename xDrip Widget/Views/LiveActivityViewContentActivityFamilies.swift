@@ -37,7 +37,7 @@ struct LiveActivityViewContentActivityFamiliesState: View {
                 .cornerRadius(8)
 
             RoundedRectangle(cornerRadius: 8)
-                .fill(Color.black.opacity(0.85))
+                .fill(CalmPalette.background.opacity(0.92))
 
             if state.showsSensorWarmupStatus, let endDate = state.sensorWarmupEndDate {
                 GeometryReader { geometry in
@@ -101,8 +101,7 @@ struct LiveActivityViewContentActivityFamiliesState: View {
 
             // Use the space below the header so the chart adapts to the available height.
             GeometryReader { chartGeometry in
-                GlucoseChartView(
-                    glucoseChartType: .watchAccessoryRectangular,
+                CalmGlucoseLineChart(
                     bgReadingValues: state.bgReadingValues,
                     bgReadingDates: state.bgReadingDates,
                     isMgDl: state.isMgDl,
@@ -110,13 +109,12 @@ struct LiveActivityViewContentActivityFamiliesState: View {
                     lowLimitInMgDl: state.lowLimitInMgDl,
                     highLimitInMgDl: state.highLimitInMgDl,
                     urgentHighLimitInMgDl: state.urgentHighLimitInMgDl,
-                    liveActivityType: nil,
-                    hoursToShowScalingHours: 4,
-                    glucoseCircleDiameterScalingHours: 5,
-                    overrideChartHeight: chartGeometry.size.height,
-                    overrideChartWidth: max(chartGeometry.size.width - 20, 0),
-                    highContrast: nil
+                    hoursToShow: 4,
+                    lineWidth: 2,
+                    gridStrideHours: 1,
+                    lastPointSize: 16
                 )
+                .frame(width: max(chartGeometry.size.width - 20, 0), height: chartGeometry.size.height)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
             }
         }

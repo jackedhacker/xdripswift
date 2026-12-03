@@ -43,8 +43,8 @@ struct BigNumberView: View {
         VStack(alignment: .center ,spacing: 0) {
             Text("\(watchState.bgValueStringInUserChosenUnit())")
                 .scaleEffect(textScaleValue)
-                .font(.system(size:  isSmallScreen ? 100 : 120)).fontWeight(.semibold)
-                .foregroundStyle(watchState.bgTextColor())
+                .font(.system(size: isSmallScreen ? 96 : 116, weight: .bold, design: .rounded))
+                .foregroundStyle(isFresh ? Color.white : Color.white.opacity(0.45))
                 .padding(.top, isSmallScreen ? -15 : -20)
                 .padding(.trailing, 10)
                 .minimumScaleFactor(0.5)
@@ -60,23 +60,24 @@ struct BigNumberView: View {
                     watchState.requestWatchStateUpdate()
                 }
             
-            HStack(alignment: .center, spacing: 10) {
-                HStack(alignment: .firstTextBaseline, spacing: 3) {
-                    Text(watchState.deltaChangeStringInUserChosenUnit())
-                        .font(.system(size: isSmallScreen ? 22 : 24)).fontWeight(.semibold)
-                        .lineLimit(1)
-                    
-                    Text(watchState.bgUnitString())
-                        .font(.system(size: isSmallScreen ? 22 : 24))
-                        .foregroundStyle(.gray)
-                        .lineLimit(1)
+            // fork: calm trend pill, e.g. "→ Steady +4"
+            HStack(spacing: 5) {
+                if !trend.arrow.isEmpty {
+                    Text(trend.arrow).fontWeight(.bold)
                 }
-                
-                Text("\(watchState.trendArrow())")
-                    .font(.system(size: isSmallScreen ? 34 : 38)).fontWeight(.bold)
-                    .foregroundStyle(.colorPrimary)
-                    .minimumScaleFactor(0.5)
+                Text(trend.word)
+                if isFresh {
+                    Text(watchState.deltaChangeStringInUserChosenUnit())
+                        .foregroundStyle(CalmPalette.pillInk.opacity(0.7))
+                }
             }
+            .font(.system(size: isSmallScreen ? 16 : 18, weight: .semibold, design: .rounded))
+            .foregroundStyle(CalmPalette.pillInk)
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5)
+            .background(Capsule().fill(CalmPalette.pillColor(valueInMgDl: watchState.bgValueInMgDl(), lowLimitInMgDl: watchState.lowLimitInMgDl, highLimitInMgDl: watchState.highLimitInMgDl, isFresh: isFresh)))
             .padding(.top, -20)
             .padding(.bottom, 10)
             
@@ -118,6 +119,17 @@ struct BigNumberView: View {
             .padding(.top, 15)
             .padding(.bottom, -20)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(CalmPalette.background.ignoresSafeArea())
+    }
+
+    private var isFresh: Bool {
+        guard let date = watchState.bgReadingDate() else { return false }
+        return date > Date().addingTimeInterval(-11 * 60)
+    }
+
+    private var trend: (arrow: String, word: String) {
+        CalmPalette.trendDescription(slopeOrdinal: watchState.slopeOrdinal, isFresh: isFresh)
     }
     
     func animateTextScale(){

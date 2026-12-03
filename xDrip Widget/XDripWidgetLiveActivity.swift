@@ -63,7 +63,9 @@ struct XDripWidgetLiveActivity: Widget {
                         LiveActivitySensorWarmupView(endDate: endDate, waitingForReading: context.state.isWaitingForSensorReading)
                             .padding(.vertical, 12)
                     } else {
-                        GlucoseChartView(glucoseChartType: .dynamicIsland, bgReadingValues: context.state.bgReadingValues, bgReadingDates: context.state.bgReadingDates, isMgDl: context.state.isMgDl, urgentLowLimitInMgDl: context.state.urgentLowLimitInMgDl, lowLimitInMgDl: context.state.lowLimitInMgDl, highLimitInMgDl: context.state.highLimitInMgDl, urgentHighLimitInMgDl: context.state.urgentHighLimitInMgDl, liveActivityType: nil, hoursToShowScalingHours: nil, glucoseCircleDiameterScalingHours: nil, overrideChartHeight: nil, overrideChartWidth: nil, highContrast: nil)
+                        CalmGlucoseLineChart(bgReadingValues: context.state.bgReadingValues, bgReadingDates: context.state.bgReadingDates, isMgDl: context.state.isMgDl, urgentLowLimitInMgDl: context.state.urgentLowLimitInMgDl, lowLimitInMgDl: context.state.lowLimitInMgDl, highLimitInMgDl: context.state.highLimitInMgDl, urgentHighLimitInMgDl: context.state.urgentHighLimitInMgDl, hoursToShow: 6, lineWidth: 3, gridStrideHours: 2)
+                            .frame(height: ConstantsGlucoseChartSwiftUI.viewHeightDynamicIsland)
+                            .padding(.horizontal, 6)
                     }
                 }
             } compactLeading: {

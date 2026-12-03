@@ -222,11 +222,11 @@ extension XDripWatchComplication.Entry {
             // step through the range and append the colors as necessary
             for currentValue in stride(from: minValueRoundedDown, through: maxValueRoundedUp, by: (maxValueRoundedUp - minValueRoundedDown) > 200 ? 20 : 10) {
                 if currentValue > urgentHighLimitInMgDl || currentValue <= urgentLowLimitInMgDl {
-                    colorArray.append(Color.red)
+                    colorArray.append(CalmPalette.lineUrgent)
                 } else if currentValue > highLimitInMgDl || currentValue <= lowLimitInMgDl {
-                    colorArray.append(Color.yellow)
+                    colorArray.append(CalmPalette.lineOutOfRange)
                 } else {
-                    colorArray.append(Color.green)
+                    colorArray.append(CalmPalette.lineInRange)
                 }
             }
             

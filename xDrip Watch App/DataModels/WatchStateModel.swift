@@ -505,11 +505,11 @@ private struct WatchAGPProfilePoint {
         // step through the range and append the colors as necessary
         for currentValue in stride(from: minValueRoundedDown, through: maxValueRoundedUp, by: reducedGranularity ? 20 : 10) {
             if currentValue > urgentHighLimitInMgDl || currentValue <= urgentLowLimitInMgDl {
-                colorArray.append(.red)
+                colorArray.append(CalmPalette.lineUrgent)
             } else if currentValue > highLimitInMgDl || currentValue <= lowLimitInMgDl {
-                colorArray.append(.yellow)
+                colorArray.append(CalmPalette.lineOutOfRange)
             } else {
-                colorArray.append(.green)
+                colorArray.append(CalmPalette.lineInRange)
             }
         }
 

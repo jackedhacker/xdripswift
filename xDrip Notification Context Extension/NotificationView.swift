@@ -63,9 +63,12 @@ struct NotificationView: View {
                 }
                 .padding(12)
                 
-                GlucoseChartView(glucoseChartType: .notificationExpanded, bgReadingValues: bgReadingValues, bgReadingDates: bgReadingDates, isMgDl: isMgDl ?? true, urgentLowLimitInMgDl: urgentLowLimitInMgDl ?? 60, lowLimitInMgDl: lowLimitInMgDl ?? 70, highLimitInMgDl: highLimitInMgDl ?? 180, urgentHighLimitInMgDl: urgentHighLimitInMgDl ?? 250, liveActivityType: nil, hoursToShowScalingHours: nil, glucoseCircleDiameterScalingHours: nil, overrideChartHeight: nil, overrideChartWidth: nil, highContrast: nil)
+                CalmGlucoseLineChart(bgReadingValues: bgReadingValues ?? [], bgReadingDates: bgReadingDates ?? [], isMgDl: isMgDl ?? true, urgentLowLimitInMgDl: urgentLowLimitInMgDl ?? 60, lowLimitInMgDl: lowLimitInMgDl ?? 70, highLimitInMgDl: highLimitInMgDl ?? 180, urgentHighLimitInMgDl: urgentHighLimitInMgDl ?? 250, hoursToShow: ConstantsGlucoseChartSwiftUI.hoursToShowNotificationExpanded, lineWidth: 3, gridStrideHours: 1)
+                    .frame(height: ConstantsGlucoseChartSwiftUI.viewHeightNotificationExpanded)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 12)
             }
-            .background(ConstantsAlerts.notificationBackgroundColor)
+            .background(CalmPalette.background)
         }
     }
     

@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		4E0A10050000000000000006 /* CalmGlucoseLineChart.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E0A10050000000000000001 /* CalmGlucoseLineChart.swift */; };
 		4E0A10050000000000000002 /* CalmGlucoseLineChart.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E0A10050000000000000001 /* CalmGlucoseLineChart.swift */; };
 		4E0A10050000000000000003 /* CalmGlucoseLineChart.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E0A10050000000000000001 /* CalmGlucoseLineChart.swift */; };
 		4E0A10050000000000000004 /* CalmGlucoseLineChart.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E0A10050000000000000001 /* CalmGlucoseLineChart.swift */; };
@@ -4794,6 +4795,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				4E0A10050000000000000006 /* CalmGlucoseLineChart.swift in Sources */,
 				4737758B2C14DD7000525B90 /* ConstantsBloodGlucose.swift in Sources */,
 				47976E372BFBB870005E86EC /* TextsAlerts.swift in Sources */,
 				47CD642D2BEBEB0E002BDA68 /* AlertUrgencyType.swift in Sources */,

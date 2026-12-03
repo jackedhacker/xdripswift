@@ -219,13 +219,23 @@ extension LiveActivityManager {
     @MainActor
     private func recoverOrphanedActivityIfNeeded() async {
         if shouldRun, eventActivity == nil {
-            let existing = Activity<XDripWidgetAttributes>.activities.first
+            // fork: if several survived (for example after the app was closed mid-restart), keep the newest
+            let existing = Activity<XDripWidgetAttributes>.activities.max { $0.content.state.eventStartDate < $1.content.state.eventStartDate }
             if let found = existing {
                 eventActivity = found
                 // A recovered activity may already be near expiry. Keep its real age so the
                 // ten-second restart throttle does not mistake it for a newly created activity.
                 eventStartDate = found.content.state.eventStartDate
                 trace("in recoverOrphanedActivityIfNeeded, recovered orphaned live activity: %{public}@", log: log, category: ConstantsLog.categoryLiveActivityManager, type: .info, String(describing: found.id))
+            }
+        }
+
+        // fork: only one Live Activity should ever be showing. End any extra copies, which would
+        // otherwise appear twice on the Lock Screen and the Apple Watch Smart Stack.
+        if let current = eventActivity {
+            for other in Activity<XDripWidgetAttributes>.activities where other.id != current.id {
+                trace("in recoverOrphanedActivityIfNeeded, ending duplicate live activity: %{public}@", log: log, category: ConstantsLog.categoryLiveActivityManager, type: .info, String(describing: other.id))
+                await other.end(nil, dismissalPolicy: .immediate)
             }
         }
     }

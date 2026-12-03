@@ -103,19 +103,27 @@ struct CalmChartMarker: Identifiable {
     let date: Date
     let isMeal: Bool
     let title: String
+    let amount: String?
+    let response: LogGlucoseResponse?
 
     static func load(coreDataManager: CoreDataManager) -> [CalmChartMarker] {
-        TreatmentEntryAccessor(coreDataManager: coreDataManager)
+        let entries = TreatmentEntryAccessor(coreDataManager: coreDataManager)
             .getLatestTreatments(limit: 200, howOld: 60 * 60 * 25)
             .filter { !$0.treatmentdeleted && $0.treatmentType.isMealOrWorkout }
-            .map {
-                CalmChartMarker(
-                    id: $0.id + "\($0.date.timeIntervalSince1970)",
-                    date: $0.date,
-                    isMeal: $0.treatmentType == .Carbs,
-                    title: LogEntryText.title(type: $0.treatmentType, notes: $0.notes)
-                )
-            }
+        guard let first = entries.map(\.date).min(), let last = entries.map(\.date).max() else { return [] }
+        let range = LogGlucoseResponse.readingsRange(forEntriesFrom: first, to: last)
+        let readings = LogGlucoseResponse.readings(coreDataManager: coreDataManager, from: range.from, to: range.to)
+
+        return entries.map {
+            CalmChartMarker(
+                id: $0.id + "\($0.date.timeIntervalSince1970)",
+                date: $0.date,
+                isMeal: $0.treatmentType == .Carbs,
+                title: LogEntryText.title(type: $0.treatmentType, notes: $0.notes),
+                amount: LogEntryText.amount(type: $0.treatmentType, value: $0.value),
+                response: LogGlucoseResponse.compute(type: $0.treatmentType, date: $0.date, value: $0.value, readings: readings)
+            )
+        }
     }
 }
 
@@ -858,6 +866,7 @@ struct CalmTrendChart: View {
     var markers: [CalmChartMarker] = []
 
     @State private var selectedIndex: Int?
+    @State private var selectedMarkerID: String?
 
     private struct Point: Identifiable {
         let id: Int
@@ -956,23 +965,24 @@ struct CalmTrendChart: View {
                 PointMark(x: .value("Time", selected.date), y: .value("Glucose", selected.value))
                     .symbolSize(110)
                     .foregroundStyle(color(for: selected.value, low: low, high: high))
-                    .annotation(position: .top, spacing: 8) {
-                        VStack(spacing: 1) {
-                            if let marker = markers.first(where: { abs($0.date.timeIntervalSince(selected.date)) < 8 * 60 }) {
-                                Label(marker.title, systemImage: marker.isMeal ? "fork.knife" : "figure.run")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .lineLimit(1)
+                    .annotation(position: annotationPosition(for: selected.value, yMin: yMin, yMax: yMax),
+                                alignment: annotationAlignment(for: selected.date),
+                                spacing: 8) {
+                        if let marker = markers.first(where: { $0.id == selectedMarkerID }) {
+                            markerCallout(marker, value: selected.value)
+                        } else {
+                            VStack(spacing: 1) {
+                                Text(formatted(selected.value))
+                                    .font(.system(size: 15, weight: .semibold))
+                                Text(selected.date.formatted(date: .omitted, time: .shortened))
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(CalmHomePalette.secondaryInk)
                             }
-                            Text(formatted(selected.value))
-                                .font(.system(size: 15, weight: .semibold))
-                            Text(selected.date.formatted(date: .omitted, time: .shortened))
-                                .font(.system(size: 11))
-                                .foregroundStyle(CalmHomePalette.secondaryInk)
+                            .foregroundStyle(CalmHomePalette.ink)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(RoundedRectangle(cornerRadius: 9).fill(Color.white).shadow(color: .black.opacity(0.12), radius: 4, y: 1))
                         }
-                        .foregroundStyle(CalmHomePalette.ink)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(RoundedRectangle(cornerRadius: 9).fill(Color.white).shadow(color: .black.opacity(0.12), radius: 4, y: 1))
                     }
             }
         }
@@ -1004,14 +1014,28 @@ struct CalmTrendChart: View {
                             .onChanged { gesture in
                                 let x = gesture.location.x - geometry[proxy.plotAreaFrame].origin.x
                                 guard let date: Date = proxy.value(atX: x) else { return }
-                                let index = closestIndex(to: date, in: points)
+
+                                // Snap onto a meal or workout when the finger passes near it.
+                                let snapDistance = chartState.endDate.timeIntervalSince(chartState.startDate) * 0.03
+                                let marker = visibleMarkers(points: points)
+                                    .filter { abs($0.date.timeIntervalSince(date)) <= snapDistance }
+                                    .min { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }
+
+                                let index = closestIndex(to: marker?.date ?? date, in: points)
+                                if marker?.id != selectedMarkerID {
+                                    selectedMarkerID = marker?.id
+                                    if marker != nil { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
+                                }
                                 if index != selectedIndex {
                                     selectedIndex = index
-                                    UISelectionFeedbackGenerator().selectionChanged()
+                                    if marker == nil { UISelectionFeedbackGenerator().selectionChanged() }
                                 }
                             }
                             .onEnded { _ in
-                                withAnimation(.easeOut(duration: 0.2)) { selectedIndex = nil }
+                                withAnimation(.easeOut(duration: 0.2)) {
+                                    selectedIndex = nil
+                                    selectedMarkerID = nil
+                                }
                             }
                     )
             }
@@ -1023,6 +1047,53 @@ struct CalmTrendChart: View {
                     .foregroundStyle(CalmHomePalette.secondaryInk)
             }
         }
+    }
+
+    /// Details card for a meal or workout under the finger.
+    private func markerCallout(_ marker: CalmChartMarker, value: Double) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Image(systemName: marker.isMeal ? "fork.knife" : "figure.run")
+                    .font(.system(size: 12, weight: .semibold))
+                Text(marker.title)
+                    .font(.system(size: 15, weight: .semibold))
+                    .lineLimit(1)
+            }
+            Text([marker.date.formatted(date: .omitted, time: .shortened), marker.amount, "\(formatted(value)) at the time"]
+                    .compactMap { $0 }
+                    .joined(separator: " · "))
+                .font(.system(size: 12))
+                .foregroundStyle(CalmHomePalette.secondaryInk)
+                .lineLimit(1)
+            if let response = marker.response {
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Circle().fill(response.tone.calmColor).frame(width: 6, height: 6)
+                    Text(response.text)
+                        .font(.system(size: 12, weight: .medium))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .foregroundStyle(CalmHomePalette.ink)
+        .frame(width: 210, alignment: .leading)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Color.white).shadow(color: .black.opacity(0.14), radius: 6, y: 2))
+    }
+
+    /// Keep callouts inside the card: anchor them to the edge when the point is near one.
+    private func annotationAlignment(for date: Date) -> Alignment {
+        let span = chartState.endDate.timeIntervalSince(chartState.startDate)
+        guard span > 0 else { return .center }
+        let fraction = date.timeIntervalSince(chartState.startDate) / span
+        if fraction < 0.3 { return .leading }
+        if fraction > 0.7 { return .trailing }
+        return .center
+    }
+
+    private func annotationPosition(for value: Double, yMin: Double, yMax: Double) -> AnnotationPosition {
+        let fraction = (value - yMin) / max(yMax - yMin, 0.001)
+        return fraction > 0.6 ? .bottom : .top
     }
 
     private struct PlacedMarker: Identifiable {

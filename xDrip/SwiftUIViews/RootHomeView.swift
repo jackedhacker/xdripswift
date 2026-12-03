@@ -359,6 +359,9 @@ struct RootHomeView: View {
         )
         .onAppear(perform: reloadCalmActivity)
         .onChange(of: state.chartRevision) { _ in reloadCalmActivity() }
+        .onReceive(NotificationCenter.default.publisher(for: HealthWorkoutImporter.didImportNotification).receive(on: RunLoop.main)) { _ in
+            reloadCalmActivity()
+        }
         .sheet(item: $calmLogEditorState) { editorState in
             TreatmentEditorContainerView(
                 coreDataManager: coreDataManager,

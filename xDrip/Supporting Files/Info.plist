@@ -92,7 +92,7 @@
 	<key>NSContactsUsageDescription</key>
 	<string>To update the contact photo with an image showing the current BG values</string>
 	<key>NSHealthShareUsageDescription</key>
-	<string>Store bloodglucose readings</string>
+	<string>Read your workouts so they appear in your Log next to your glucose</string>
 	<key>NSHealthUpdateUsageDescription</key>
 	<string>Store bloodglucose readings</string>
 	<key>NSSupportsLiveActivities</key>

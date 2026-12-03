@@ -122,6 +122,10 @@ struct TreatmentsListView: View {
             }
             .onAppear {
                 viewModel.initializeViewIfNeeded()
+                HealthWorkoutImporter.shared.importNewWorkouts()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: HealthWorkoutImporter.didImportNotification).receive(on: RunLoop.main)) { _ in
+                viewModel.reloadTreatments()
             }
             .onChange(of: scenePhase) { phase in
                 if phase == .active {

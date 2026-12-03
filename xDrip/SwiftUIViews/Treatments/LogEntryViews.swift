@@ -221,6 +221,7 @@ struct LogAddChooserView: View {
     static let moreTypes: [TreatmentType] = TreatmentEditorViewModel.supportedTreatmentTypes.filter { !$0.isMealOrWorkout }
 
     @State private var pushedKind: LogEntryKind?
+    @State private var importsHealthWorkouts = HealthWorkoutImporter.shared.isEnabled
 
     var body: some View {
         List {
@@ -231,6 +232,29 @@ struct LogAddChooserView: View {
                 }
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
+            }
+
+            if HealthWorkoutImporter.isAvailable {
+                Section {
+                    Toggle(isOn: Binding(
+                        get: { importsHealthWorkouts },
+                        set: { newValue in
+                            importsHealthWorkouts = newValue
+                            HealthWorkoutImporter.shared.setEnabled(newValue) { enabled in
+                                importsHealthWorkouts = enabled
+                            }
+                        }
+                    )) {
+                        Label {
+                            Text("Add workouts from Apple Health")
+                        } icon: {
+                            Image(systemName: "heart.fill").foregroundStyle(.pink)
+                        }
+                    }
+                    .tint(TreatmentType.Exercise.iconColor)
+                } footer: {
+                    Text("Workouts from your Apple Watch or fitness apps appear in your Log automatically.")
+                }
             }
 
             Section("More") {
@@ -323,7 +347,7 @@ struct LogEntryEditorView: View {
     private enum Field { case name, amount }
 
     private static let mealSuggestions = ["Breakfast", "Lunch", "Dinner", "Snack"]
-    private static let workoutTypes = ["Walk", "Run", "Strength", "Cycle", "Yoga", "Swim", "Sport"]
+    private static let workoutTypes = ["Walk", "Run", "HIIT", "Barry's", "Strength", "Cycle", "Yoga", "Swim", "Sport"]
     private static let workoutMinutes = [15, 30, 45, 60, 90]
     private let log = OSLog(subsystem: ConstantsLog.subSystem, category: ConstantsLog.categoryApplicationDataTreatments)
 

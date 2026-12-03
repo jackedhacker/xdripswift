@@ -1006,38 +1006,19 @@ struct CalmTrendChart: View {
         }
         .chartOverlay { proxy in
             GeometryReader { geometry in
-                Rectangle()
-                    .fill(Color.clear)
-                    .contentShape(Rectangle())
-                    .gesture(
-                        DragGesture(minimumDistance: 0)
-                            .onChanged { gesture in
-                                let x = gesture.location.x - geometry[proxy.plotAreaFrame].origin.x
-                                guard let date: Date = proxy.value(atX: x) else { return }
-
-                                // Snap onto a meal or workout when the finger passes near it.
-                                let snapDistance = chartState.endDate.timeIntervalSince(chartState.startDate) * 0.03
-                                let marker = visibleMarkers(points: points)
-                                    .filter { abs($0.date.timeIntervalSince(date)) <= snapDistance }
-                                    .min { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }
-
-                                let index = closestIndex(to: marker?.date ?? date, in: points)
-                                if marker?.id != selectedMarkerID {
-                                    selectedMarkerID = marker?.id
-                                    if marker != nil { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
-                                }
-                                if index != selectedIndex {
-                                    selectedIndex = index
-                                    if marker == nil { UISelectionFeedbackGenerator().selectionChanged() }
-                                }
-                            }
-                            .onEnded { _ in
-                                withAnimation(.easeOut(duration: 0.2)) {
-                                    selectedIndex = nil
-                                    selectedMarkerID = nil
-                                }
-                            }
-                    )
+                // A horizontal drag scrubs the chart; a vertical one is left to the page so it
+                // keeps scrolling.
+                HorizontalScrubView(
+                    onChanged: { location in
+                        scrub(toX: location.x - geometry[proxy.plotAreaFrame].origin.x, proxy: proxy, points: points)
+                    },
+                    onEnded: {
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            selectedIndex = nil
+                            selectedMarkerID = nil
+                        }
+                    }
+                )
             }
         }
         .overlay {
@@ -1113,6 +1094,26 @@ struct CalmTrendChart: View {
         }
     }
 
+    private func scrub(toX x: CGFloat, proxy: ChartProxy, points: [Point]) {
+        guard let date: Date = proxy.value(atX: x) else { return }
+
+        // Snap onto a meal or workout when the finger passes near it.
+        let snapDistance = chartState.endDate.timeIntervalSince(chartState.startDate) * 0.03
+        let marker = visibleMarkers(points: points)
+            .filter { abs($0.date.timeIntervalSince(date)) <= snapDistance }
+            .min { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }
+
+        let index = closestIndex(to: marker?.date ?? date, in: points)
+        if marker?.id != selectedMarkerID {
+            selectedMarkerID = marker?.id
+            if marker != nil { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
+        }
+        if index != selectedIndex {
+            selectedIndex = index
+            if marker == nil { UISelectionFeedbackGenerator().selectionChanged() }
+        }
+    }
+
     private func closestIndex(to date: Date, in points: [Point]) -> Int? {
         points.min { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }?.id
     }
@@ -1166,6 +1167,51 @@ private extension View {
             self.contentTransition(.numericText())
         } else {
             self
+        }
+    }
+}
+
+/// Pan recognizer that only starts when the finger moves sideways, so vertical swipes over the
+/// chart still scroll the page.
+private struct HorizontalScrubView: UIViewRepresentable {
+    var onChanged: (CGPoint) -> Void
+    var onEnded: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.backgroundColor = .clear
+        let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handle(_:)))
+        pan.delegate = context.coordinator
+        view.addGestureRecognizer(pan)
+        return view
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        context.coordinator.onChanged = onChanged
+        context.coordinator.onEnded = onEnded
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var onChanged: (CGPoint) -> Void = { _ in }
+        var onEnded: () -> Void = {}
+
+        @objc func handle(_ pan: UIPanGestureRecognizer) {
+            switch pan.state {
+            case .began, .changed:
+                onChanged(pan.location(in: pan.view))
+            case .ended, .cancelled, .failed:
+                onEnded()
+            default:
+                break
+            }
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
+            let velocity = pan.velocity(in: pan.view)
+            return abs(velocity.x) > abs(velocity.y)
         }
     }
 }

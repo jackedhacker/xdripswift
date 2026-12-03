@@ -356,6 +356,11 @@ struct RootHomeView: View {
         )
         .onAppear(perform: reloadCalmActivity)
         .onChange(of: state.chartRevision) { _ in reloadCalmActivity() }
+        // The 7-day strip uses the same range as the Time in range tile; refresh it when a tap
+        // on that tile switches between standard, tight and user ranges.
+        .onChange(of: state.statistics.lowLimitText + state.statistics.highLimitText) { _ in
+            calmWeek = CalmDaySummary.load(coreDataManager: coreDataManager)
+        }
         .animation(.easeOut(duration: 0.22), value: sensorHealthIssueManager.visibleIssue?.id)
     }
 

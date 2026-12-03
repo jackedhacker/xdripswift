@@ -439,8 +439,9 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
 
     private var statTiles: some View {
         HStack(spacing: 12) {
-            statTile(title: "Average glucose", value: stripUnit(statistics.average.value), suffix: isMgDl ? Texts_Common.mgdl : Texts_Common.mmol, fill: CalmHomePalette.sageTile)
-            statTile(title: "Time in range", value: statistics.inRange.value, suffix: rangeSuffix, fill: CalmHomePalette.sandTile)
+            statTile(title: "Average glucose", value: stripUnit(statistics.average.value), suffix: isMgDl ? Texts_Common.mgdl : Texts_Common.mmol, fill: CalmHomePalette.sageTile, action: actions.showStatistics)
+            statTile(title: timeInRangeTitle, value: statistics.inRange.value, suffix: rangeSuffix, fill: CalmHomePalette.sandTile, action: cycleTimeInRange)
+                .accessibilityHint("Switches between standard, tight and your own range")
         }
         .overlay(alignment: .topTrailing) {
             Menu {
@@ -460,6 +461,21 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
         }
     }
 
+    /// Tapping the tile cycles standard (70–180), tight (70–140) and the user's alert range, so
+    /// the title names the active one; otherwise the percentage appears to change by itself.
+    private var timeInRangeTitle: String {
+        switch UserDefaults.standard.timeInRangeType {
+        case .standardRange: return "Time in range"
+        case .tightRange: return "Time in tight range"
+        case .userDefinedRange: return "Time in your range"
+        }
+    }
+
+    private func cycleTimeInRange() {
+        UISelectionFeedbackGenerator().selectionChanged()
+        actions.cycleStatisticsType()
+    }
+
     private var rangeSuffix: String {
         let low = statistics.lowLimitText
         let high = statistics.highLimitText
@@ -474,7 +490,7 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
             .trimmingCharacters(in: .whitespaces)
     }
 
-    private func statTile(title: String, value: String, suffix: String, fill: Color) -> some View {
+    private func statTile(title: String, value: String, suffix: String, fill: Color, action: @escaping () -> Void) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title)
                 .font(.system(size: 15))
@@ -496,7 +512,7 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
         .padding(18)
         .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(fill))
         .contentShape(Rectangle())
-        .onTapGesture(perform: actions.cycleStatisticsType)
+        .onTapGesture(perform: action)
     }
 
     // MARK: Week

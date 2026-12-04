@@ -89,6 +89,8 @@ struct RootHomeView: View {
     @State private var calmActivityItems: [CalmHomeActivityItem] = []
     @State private var calmChartMarkers: [CalmChartMarker] = []
     @State private var calmSpike: CalmSpikePrompt?
+    @State private var calmExcursions: CalmExcursionSummary?
+    @AppStorage("calmExcursionDays") private var calmExcursionDays = 7
     @State private var calmLogEditorState: TreatmentEditorState?
     @State private var calmWeek: [CalmDaySummary] = []
 
@@ -337,6 +339,15 @@ struct RootHomeView: View {
                 if let calmSpike { CalmSpikePrompt.dismiss(calmSpike) }
                 reloadCalmActivity()
             },
+            panChart: { translation, time, width in
+                scrollCoordinator.updateVisibleRange(translationWidth: translation, time: time, chartWidth: width)
+            },
+            endPanChart: { translation, velocity, width in
+                scrollCoordinator.finishUpdatingVisibleRange(translationWidth: translation, velocityWidth: velocity, chartWidth: width)
+            },
+            jumpToNow: resetMainChartToNow,
+            excursions: calmExcursions,
+            excursionDays: $calmExcursionDays,
             banner: {
                 if let issue = sensorHealthIssueManager.visibleIssue {
                     SensorHealthBannerView(
@@ -365,6 +376,7 @@ struct RootHomeView: View {
         )
         .onAppear(perform: reloadCalmActivity)
         .onChange(of: state.chartRevision) { _ in reloadCalmActivity() }
+        .onChange(of: calmExcursionDays) { _ in reloadCalmExcursions() }
         .onReceive(NotificationCenter.default.publisher(for: HealthWorkoutImporter.didImportNotification).receive(on: RunLoop.main)) { _ in
             reloadCalmActivity()
         }
@@ -387,10 +399,20 @@ struct RootHomeView: View {
         .animation(.easeOut(duration: 0.22), value: sensorHealthIssueManager.visibleIssue?.id)
     }
 
+    private func reloadCalmExcursions() {
+        calmExcursions = CalmExcursionSummary.load(
+            coreDataManager: coreDataManager,
+            days: calmExcursionDays,
+            lowMgDl: UserDefaults.standard.lowMarkValue,
+            highMgDl: UserDefaults.standard.highMarkValue
+        )
+    }
+
     private func reloadCalmActivity() {
         calmActivityItems = CalmHomeActivityItem.load(coreDataManager: coreDataManager)
         calmChartMarkers = CalmChartMarker.load(coreDataManager: coreDataManager)
         calmSpike = CalmSpikePrompt.find(coreDataManager: coreDataManager, markers: calmChartMarkers)
+        reloadCalmExcursions()
         calmWeek = CalmDaySummary.load(coreDataManager: coreDataManager)
     }
 

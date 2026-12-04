@@ -118,6 +118,22 @@ final class GlucoseChartScrollCoordinator: ObservableObject {
         startDeceleration(velocityWidth: velocityWidth, chartWidth: chartWidth)
     }
 
+    /// fork: the same drag, from a UIKit pan recognizer (the calm Home chart), which reports a
+    /// horizontal translation and velocity rather than a SwiftUI drag value.
+    func updateVisibleRange(translationWidth: CGFloat, time: Date, chartWidth: CGFloat) {
+        stopDeceleration()
+        overviewDragStartEndDate = nil
+        updateDragVelocity(translationWidth: translationWidth, date: time)
+        updateVisibleRange(translationWidth: translationWidth, chartWidth: chartWidth, forcePublish: false)
+    }
+
+    func finishUpdatingVisibleRange(translationWidth: CGFloat, velocityWidth: CGFloat, chartWidth: CGFloat) {
+        updateVisibleRange(translationWidth: translationWidth, chartWidth: chartWidth, forcePublish: true)
+        dragStartEndDate = nil
+        resetDragTracking()
+        startDeceleration(velocityWidth: boostedVelocityWidth(velocityWidth), chartWidth: chartWidth)
+    }
+
     /// Moves the visible window directly within a fixed overview chart.
     ///
     /// Unlike the main-chart gesture, the overview itself does not scroll: the drag moves its

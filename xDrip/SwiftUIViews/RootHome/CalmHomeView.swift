@@ -116,7 +116,7 @@ struct CalmChartMarker: Identifiable {
 
     static func load(coreDataManager: CoreDataManager) -> [CalmChartMarker] {
         let entries = TreatmentEntryAccessor(coreDataManager: coreDataManager)
-            .getLatestTreatments(limit: 200, howOld: 60 * 60 * 25)
+            .getLatestTreatments(limit: 500, howOld: 60 * 60 * 24 * 7)
             .filter { !$0.treatmentdeleted && $0.treatmentType.isMealOrWorkout }
         guard let first = entries.map(\.date).min(), let last = entries.map(\.date).max() else { return [] }
         let range = LogGlucoseResponse.readingsRange(forEntriesFrom: first, to: last)
@@ -266,13 +266,20 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
     let openLog: (TreatmentEditorState) -> Void
     var spike: CalmSpikePrompt? = nil
     var dismissSpike: () -> Void = {}
+    /// Moving through time on the chart (see `GlucoseChartScrollCoordinator`).
+    var panChart: (CGFloat, Date, CGFloat) -> Void = { _, _, _ in }
+    var endPanChart: (CGFloat, CGFloat, CGFloat) -> Void = { _, _, _ in }
+    var jumpToNow: () -> Void = {}
+    var excursions: CalmExcursionSummary? = nil
+    @Binding var excursionDays: Int
     @ViewBuilder let banner: () -> Banner
     @ViewBuilder let therapy: () -> Therapy
 
     private let isMgDl = UserDefaults.standard.bloodGlucoseUnitIsMgDl
     @State private var appeared = false
-    /// Time held on the chart, waiting for "meal or workout?".
-    @State private var logAtDate: Date?
+    /// Reading tapped on the chart.
+    @State private var selectedChartDate: Date?
+    @State private var showsExcursionList = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -287,6 +294,7 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
                 if let spike { spikeCard(spike).transition(.opacity.combined(with: .move(edge: .top))) }
                 if showsStatistics { statTiles.calmEntrance(4, appeared) }
                 if week.contains(where: { $0.sampleCount > 0 }) { weekStrip.calmEntrance(4, appeared) }
+                if let excursions, excursions.hasEnoughData { excursionCard(excursions).calmEntrance(4, appeared) }
                 if showsSensor && !sensor.title.isEmpty { sensorCard.calmEntrance(5, appeared) }
                 activityLog.calmEntrance(6, appeared)
             }
@@ -483,37 +491,55 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
 
             rangePicker
 
-            CalmTrendChart(chartState: chartState, isMgDl: isMgDl, markers: markers, onHold: { date in
-                // snap to 5 minutes, never in the future
-                let snapped = Date(timeIntervalSince1970: (date.timeIntervalSince1970 / 300).rounded() * 300)
-                logAtDate = min(snapped, Date())
-            })
+            CalmTrendChart(
+                chartState: chartState,
+                isMgDl: isMgDl,
+                markers: markers,
+                selectedDate: $selectedChartDate,
+                onPan: panChart,
+                onPanEnded: endPanChart
+            )
                 .frame(height: 200)
-                .confirmationDialog(
-                    logAtDate.map { "Log at \($0.formatted(date: .omitted, time: .shortened))" } ?? "",
-                    isPresented: Binding(get: { logAtDate != nil }, set: { if !$0 { logAtDate = nil } }),
-                    titleVisibility: .visible,
-                    presenting: logAtDate
-                ) { date in
-                    Button("Meal") { openLog(.addMealAt(date)) }
-                    Button("Workout") { openLog(.addWorkoutAt(date)) }
-                    Button("Cancel", role: .cancel) {}
-                }
-
-            HStack {
-                Button(action: actions.showStatistics) {
-                    HStack(spacing: 4) {
-                        Text("See trends")
-                        Image(systemName: "arrow.right")
+                .overlay(alignment: .topLeading) {
+                    if !isChartLive {
+                        Button {
+                            selectedChartDate = nil
+                            jumpToNow()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text("Now")
+                                Image(systemName: "arrow.right.to.line")
+                            }
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Color.white)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 6)
+                            .background(Capsule().fill(CalmHomePalette.hero))
+                        }
+                        .buttonStyle(.plain)
+                        .transition(.opacity)
                     }
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(CalmHomePalette.line)
                 }
-                .buttonStyle(.plain)
-                Spacer()
-                Text("Drag to explore · hold to log")
-                    .font(.system(size: 13))
-                    .foregroundStyle(CalmHomePalette.secondaryInk)
+                .animation(.easeOut(duration: 0.2), value: isChartLive)
+
+            if let selectedChartDate {
+                chartSelectionRow(selectedChartDate)
+            } else {
+                HStack {
+                    Button(action: actions.showStatistics) {
+                        HStack(spacing: 4) {
+                            Text("See trends")
+                            Image(systemName: "arrow.right")
+                        }
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(CalmHomePalette.line)
+                    }
+                    .buttonStyle(.plain)
+                    Spacer()
+                    Text(isChartLive ? "Drag for earlier · tap to log" : chartWindowText)
+                        .font(.system(size: 13))
+                        .foregroundStyle(CalmHomePalette.secondaryInk)
+                }
             }
         }
         .padding(20)
@@ -522,6 +548,190 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
                 .fill(CalmHomePalette.card)
                 .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(CalmHomePalette.border, lineWidth: 1))
         )
+    }
+
+    // MARK: Highs & lows
+
+    private func excursionCard(_ summary: CalmExcursionSummary) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Highs & lows")
+                    .font(.system(size: 28, weight: .regular, design: .serif))
+                    .foregroundStyle(CalmHomePalette.ink)
+                Spacer()
+                HStack(spacing: 2) {
+                    ForEach([7, 14], id: \.self) { days in
+                        Button {
+                            withAnimation(.easeOut(duration: 0.18)) { excursionDays = days }
+                        } label: {
+                            Text("\(days)d")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(excursionDays == days ? Color.white : CalmHomePalette.secondaryInk)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(Capsule().fill(excursionDays == days ? CalmHomePalette.hero : Color.clear))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(2)
+                .background(Capsule().fill(CalmHomePalette.segmentTrack))
+            }
+
+            HStack(alignment: .top, spacing: 12) {
+                excursionColumn(title: "Highs", totals: summary.highs, color: CalmHomePalette.high, tile: CalmHomePalette.sandTile, days: summary.days)
+                excursionColumn(title: "Lows", totals: summary.lows, color: CalmHomePalette.low, tile: CalmHomePalette.lowPill.opacity(0.35), days: summary.days)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("When they happen")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(CalmHomePalette.secondaryInk)
+                hourStrip(summary.highs.byHour, color: CalmHomePalette.high)
+                hourStrip(summary.lows.byHour, color: CalmHomePalette.low)
+                HStack {
+                    ForEach(["12a", "6a", "12p", "6p"], id: \.self) { label in
+                        Text(label)
+                            .font(.system(size: 11))
+                            .foregroundStyle(CalmHomePalette.secondaryInk)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            }
+
+            if !summary.episodes.isEmpty {
+                Button { showsExcursionList = true } label: {
+                    HStack(spacing: 4) {
+                        Text("See each one")
+                        Image(systemName: "arrow.right")
+                    }
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(CalmHomePalette.line)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(20)
+        .background(
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .fill(CalmHomePalette.card)
+                .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(CalmHomePalette.border, lineWidth: 1))
+        )
+        .sheet(isPresented: $showsExcursionList) {
+            CalmExcursionListView(summary: summary, isMgDl: isMgDl)
+        }
+    }
+
+    private func excursionColumn(title: String, totals: CalmExcursionTotals, color: Color, tile: Color, days: Int) -> some View {
+        let change = totals.count - totals.previousCount
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Circle().fill(color).frame(width: 8, height: 8)
+                Text(title)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(CalmHomePalette.ink)
+            }
+            Text("\(totals.count)")
+                .font(.system(size: 34, weight: .regular, design: .serif))
+                .foregroundStyle(CalmHomePalette.ink)
+                .calmNumericTransition()
+            if totals.count > 0 {
+                Text("avg \(totals.averageDuration.calmDurationText)")
+                    .font(.system(size: 13))
+                    .foregroundStyle(CalmHomePalette.ink)
+                Text("longest \(totals.longestDuration.calmDurationText)")
+                    .font(.system(size: 13))
+                    .foregroundStyle(CalmHomePalette.secondaryInk)
+            } else {
+                Text("none in \(days) days")
+                    .font(.system(size: 13))
+                    .foregroundStyle(CalmHomePalette.secondaryInk)
+            }
+            Text("\(totals.percentOfTime.formatted(.number.precision(.fractionLength(1))))% of time")
+                .font(.system(size: 13))
+                .foregroundStyle(CalmHomePalette.secondaryInk)
+            if totals.previousCount > 0 || totals.count > 0 {
+                // fewer is better for both
+                Text(change == 0 ? "same as previous \(days)d" : "\(change < 0 ? "↓" : "↑") \(abs(change)) vs previous \(days)d")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(change <= 0 ? CalmHomePalette.line : CalmHomePalette.high)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(tile))
+    }
+
+    /// 24 cells, one per hour, darker where more episodes started.
+    private func hourStrip(_ counts: [Int], color: Color) -> some View {
+        let maximum = max(counts.max() ?? 0, 1)
+        return HStack(spacing: 2) {
+            ForEach(0..<24, id: \.self) { hour in
+                let count = counts.indices.contains(hour) ? counts[hour] : 0
+                RoundedRectangle(cornerRadius: 2)
+                    .fill(count == 0 ? CalmHomePalette.segmentTrack : color.opacity(0.25 + 0.75 * Double(count) / Double(maximum)))
+                    .frame(height: 14)
+            }
+        }
+    }
+
+    private var isChartLive: Bool { chartState.endDate.timeIntervalSinceNow > -90 }
+
+    /// "Yesterday 2:00 – 5:00 PM" while scrolled back.
+    private var chartWindowText: String {
+        let start = chartState.startDate
+        let end = chartState.endDate
+        let calendar = Calendar.current
+        let day: String
+        if calendar.isDateInToday(end) {
+            day = "Today"
+        } else if calendar.isDateInYesterday(end) {
+            day = "Yesterday"
+        } else {
+            day = end.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+        }
+        return "\(day) \(start.formatted(date: .omitted, time: .shortened)) – \(end.formatted(date: .omitted, time: .shortened))"
+    }
+
+    /// Under the chart once a reading is tapped: its value and time, and log buttons for that time.
+    private func chartSelectionRow(_ date: Date) -> some View {
+        let reading = zip(chartState.bgReadingDates, chartState.bgReadingValues)
+            .min { abs($0.0.timeIntervalSince(date)) < abs($1.0.timeIntervalSince(date)) }
+        let logDate = min(Date(timeIntervalSince1970: (date.timeIntervalSince1970 / 300).rounded() * 300), Date())
+        return HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 1) {
+                if let reading {
+                    let value = isMgDl ? reading.1 : reading.1 * ConstantsBloodGlucose.mgDlToMmoll
+                    Text(value.formatted(.number.precision(.fractionLength(isMgDl ? 0 : 1))))
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(CalmHomePalette.ink)
+                }
+                Text(Calendar.current.isDateInToday(date)
+                     ? date.formatted(date: .omitted, time: .shortened)
+                     : date.formatted(.dateTime.weekday(.abbreviated).hour().minute()))
+                    .font(.system(size: 12))
+                    .foregroundStyle(CalmHomePalette.secondaryInk)
+            }
+            Spacer(minLength: 4)
+            spikeButton("Meal", systemImage: "plus") {
+                selectedChartDate = nil
+                openLog(.addMealAt(logDate))
+            }
+            spikeButton("Workout", systemImage: "plus") {
+                selectedChartDate = nil
+                openLog(.addWorkoutAt(logDate))
+            }
+            Button {
+                withAnimation(.easeOut(duration: 0.15)) { selectedChartDate = nil }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(CalmHomePalette.secondaryInk)
+                    .frame(width: 30, height: 30)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Clear selection")
+        }
     }
 
     private func spikeCard(_ spike: CalmSpikePrompt) -> some View {
@@ -1005,11 +1215,17 @@ struct CalmTrendChart: View {
     let chartState: GlucoseChartState
     let isMgDl: Bool
     var markers: [CalmChartMarker] = []
-    /// Press and hold on the chart: the time under the finger.
-    var onHold: ((Date) -> Void)? = nil
+    /// Tapped point, kept after the finger lifts so the card can offer to log there.
+    @Binding var selectedDate: Date?
+    /// Sideways drag moves through time: translation, time of the update, plot width.
+    var onPan: ((CGFloat, Date, CGFloat) -> Void)? = nil
+    /// Drag released: translation, velocity, plot width.
+    var onPanEnded: ((CGFloat, CGFloat, CGFloat) -> Void)? = nil
 
-    @State private var selectedIndex: Int?
     @State private var selectedMarkerID: String?
+
+    /// The right edge is now (not scrolled back).
+    private var isLive: Bool { chartState.endDate.timeIntervalSinceNow > -90 }
 
     private struct Point: Identifiable {
         let id: Int
@@ -1041,7 +1257,9 @@ struct CalmTrendChart: View {
         let padding = isMgDl ? 15.0 : 0.8
         let yMin = min(low, values.min() ?? low) - padding
         let yMax = max(high, values.max() ?? high) + padding
-        let selected = selectedIndex.flatMap { index in points.indices.contains(index) ? points[index] : nil }
+        let selected = selectedDate.flatMap { date in
+            points.min { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }
+        }.flatMap { point in abs(point.date.timeIntervalSince(selectedDate ?? point.date)) < 20 * 60 ? point : nil }
 
         Chart {
             RectangleMark(
@@ -1124,7 +1342,7 @@ struct CalmTrendChart: View {
                     }
             }
 
-            if let last = points.last, selected == nil {
+            if let last = points.last, selected == nil, isLive {
                 PointMark(x: .value("Time", last.date), y: .value("Glucose", last.value))
                     .symbolSize(90)
                     .foregroundStyle(CalmHomePalette.hero)
@@ -1178,23 +1396,24 @@ struct CalmTrendChart: View {
         }
         .chartOverlay { proxy in
             GeometryReader { geometry in
-                // A horizontal drag scrubs the chart; a vertical one is left to the page so it
-                // keeps scrolling.
-                HorizontalScrubView(
-                    onChanged: { location in
-                        scrub(toX: location.x - geometry[proxy.plotAreaFrame].origin.x, proxy: proxy, points: points)
-                    },
-                    onEnded: {
-                        withAnimation(.easeOut(duration: 0.2)) {
-                            selectedIndex = nil
+                // A sideways drag moves through time; a vertical one is left to the page so it
+                // keeps scrolling. A tap picks the reading under the finger.
+                let plot = geometry[proxy.plotAreaFrame]
+                CalmChartTouchView(
+                    onPan: { phase, translation, velocity in
+                        switch phase {
+                        case .began:
                             selectedMarkerID = nil
+                            selectedDate = nil
+                            onPan?(translation, Date(), plot.width)
+                        case .changed:
+                            onPan?(translation, Date(), plot.width)
+                        case .ended:
+                            onPanEnded?(translation, velocity, plot.width)
                         }
                     },
-                    onLongPress: { location in
-                        let x = location.x - geometry[proxy.plotAreaFrame].origin.x
-                        guard let onHold, let date: Date = proxy.value(atX: x) else { return }
-                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                        onHold(min(max(date, chartState.startDate), chartState.endDate))
+                    onTap: { location in
+                        select(atX: location.x - plot.origin.x, proxy: proxy, points: points)
                     }
                 )
             }
@@ -1295,24 +1514,27 @@ struct CalmTrendChart: View {
         }
     }
 
-    private func scrub(toX x: CGFloat, proxy: ChartProxy, points: [Point]) {
+    /// Tap: pick the reading (or the meal or workout) under the finger; tapping it again clears it.
+    private func select(atX x: CGFloat, proxy: ChartProxy, points: [Point]) {
         guard let date: Date = proxy.value(atX: x) else { return }
 
-        // Snap onto a meal or workout when the finger passes near it.
-        let snapDistance = chartState.endDate.timeIntervalSince(chartState.startDate) * 0.03
+        let snapDistance = chartState.endDate.timeIntervalSince(chartState.startDate) * 0.04
         let marker = visibleMarkers(points: points)
             .filter { abs($0.date.timeIntervalSince(date)) <= snapDistance }
             .min { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }
+        guard let index = closestIndex(to: marker?.date ?? date, in: points) else { return }
+        let picked = points[index].date
 
-        let index = closestIndex(to: marker?.date ?? date, in: points)
-        if marker?.id != selectedMarkerID {
-            selectedMarkerID = marker?.id
-            if marker != nil { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
+        withAnimation(.easeOut(duration: 0.15)) {
+            if let current = selectedDate, abs(current.timeIntervalSince(picked)) < 60 {
+                selectedDate = nil
+                selectedMarkerID = nil
+            } else {
+                selectedDate = picked
+                selectedMarkerID = marker?.id
+            }
         }
-        if index != selectedIndex {
-            selectedIndex = index
-            if marker == nil { UISelectionFeedbackGenerator().selectionChanged() }
-        }
+        UISelectionFeedbackGenerator().selectionChanged()
     }
 
     private func closestIndex(to date: Date, in points: [Point]) -> Int? {
@@ -1373,53 +1595,48 @@ private extension View {
 }
 
 /// Pan recognizer that only starts when the finger moves sideways, so vertical swipes over the
-/// chart still scroll the page.
-private struct HorizontalScrubView: UIViewRepresentable {
-    var onChanged: (CGPoint) -> Void
-    var onEnded: () -> Void
-    var onLongPress: (CGPoint) -> Void = { _ in }
+/// chart still scroll the page, plus a tap recognizer.
+private struct CalmChartTouchView: UIViewRepresentable {
+    enum Phase { case began, changed, ended }
+
+    var onPan: (Phase, CGFloat, CGFloat) -> Void
+    var onTap: (CGPoint) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> UIView {
         let view = UIView()
         view.backgroundColor = .clear
-        let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handle(_:)))
+        let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handlePan(_:)))
         pan.delegate = context.coordinator
         view.addGestureRecognizer(pan)
-        // holding still (no sideways drag) asks to log a meal or workout at that time
-        let hold = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleHold(_:)))
-        hold.minimumPressDuration = 0.45
-        hold.allowableMovement = 10
-        view.addGestureRecognizer(hold)
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap(_:)))
+        view.addGestureRecognizer(tap)
         return view
     }
 
     func updateUIView(_ uiView: UIView, context: Context) {
-        context.coordinator.onChanged = onChanged
-        context.coordinator.onEnded = onEnded
-        context.coordinator.onLongPress = onLongPress
+        context.coordinator.onPan = onPan
+        context.coordinator.onTap = onTap
     }
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        var onChanged: (CGPoint) -> Void = { _ in }
-        var onEnded: () -> Void = {}
-        var onLongPress: (CGPoint) -> Void = { _ in }
+        var onPan: (Phase, CGFloat, CGFloat) -> Void = { _, _, _ in }
+        var onTap: (CGPoint) -> Void = { _ in }
 
-        @objc func handleHold(_ hold: UILongPressGestureRecognizer) {
-            guard hold.state == .began else { return }
-            onLongPress(hold.location(in: hold.view))
+        @objc func handlePan(_ pan: UIPanGestureRecognizer) {
+            let translation = pan.translation(in: pan.view).x
+            let velocity = pan.velocity(in: pan.view).x
+            switch pan.state {
+            case .began: onPan(.began, translation, velocity)
+            case .changed: onPan(.changed, translation, velocity)
+            case .ended, .cancelled, .failed: onPan(.ended, translation, pan.state == .ended ? velocity : 0)
+            default: break
+            }
         }
 
-        @objc func handle(_ pan: UIPanGestureRecognizer) {
-            switch pan.state {
-            case .began, .changed:
-                onChanged(pan.location(in: pan.view))
-            case .ended, .cancelled, .failed:
-                onEnded()
-            default:
-                break
-            }
+        @objc func handleTap(_ tap: UITapGestureRecognizer) {
+            onTap(tap.location(in: tap.view))
         }
 
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -1427,5 +1644,51 @@ private struct HorizontalScrubView: UIViewRepresentable {
             let velocity = pan.velocity(in: pan.view)
             return abs(velocity.x) > abs(velocity.y)
         }
+    }
+}
+
+
+/// Every high and low in the period, newest first, with what was logged before it.
+struct CalmExcursionListView: View {
+    let summary: CalmExcursionSummary
+    let isMgDl: Bool
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List(summary.episodes) { episode in
+                HStack(alignment: .top, spacing: 12) {
+                    Circle()
+                        .fill(episode.kind == .high ? CalmHomePalette.high : CalmHomePalette.low)
+                        .frame(width: 10, height: 10)
+                        .padding(.top, 5)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("\(episode.kind == .high ? "High" : "Low") · \(episode.duration.calmDurationText)")
+                            .font(.system(size: 16, weight: .semibold))
+                        Text("\(episode.start.formatted(.dateTime.weekday(.abbreviated).hour().minute())) · \(episode.kind == .high ? "peak" : "lowest") \(value(episode.extremeMgDl))")
+                            .font(.system(size: 14))
+                            .foregroundStyle(.secondary)
+                        if let cause = episode.likelyCause {
+                            Text("After \(cause)")
+                                .font(.system(size: 13))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+            .navigationTitle("Last \(summary.days) days")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func value(_ mgDl: Double) -> String {
+        let converted = isMgDl ? mgDl : mgDl * ConstantsBloodGlucose.mgDlToMmoll
+        return converted.formatted(.number.precision(.fractionLength(isMgDl ? 0 : 1)))
     }
 }

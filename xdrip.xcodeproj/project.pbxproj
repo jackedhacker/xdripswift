@@ -301,6 +301,7 @@
 		4D21B0092FF8000100000001 /* RootHomeFooterViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D21A0092FF8000100000001 /* RootHomeFooterViews.swift */; };
 		4D21B00A2FF8000100000001 /* RootHomeClockView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D21A00A2FF8000100000001 /* RootHomeClockView.swift */; };
 		4D21B0CA1FF8000100000001 /* CalmHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D21A0CA1FF8000100000001 /* CalmHomeView.swift */; };
+		4E0A10050000000000000011 /* CalmExcursions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E0A10050000000000000010 /* CalmExcursions.swift */; };
 		4D30180E09F6C99BDB5CAF35 /* Libre3IntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8DE9979A61DD511B66C4598A /* Libre3IntegrationTests.swift */; };
 		4D31C0012FF5000100000001 /* GenerateReportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D30C0012FF5000100000001 /* GenerateReportView.swift */; };
 		4D31C0022FF5000100000001 /* GenerateReportViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D30C0022FF5000100000001 /* GenerateReportViewModel.swift */; };
@@ -1308,6 +1309,7 @@
 		4D21A0092FF8000100000001 /* RootHomeFooterViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootHomeFooterViews.swift; sourceTree = "<group>"; };
 		4D21A00A2FF8000100000001 /* RootHomeClockView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootHomeClockView.swift; sourceTree = "<group>"; };
 		4D21A0CA1FF8000100000001 /* CalmHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalmHomeView.swift; sourceTree = "<group>"; };
+		4E0A10050000000000000010 /* CalmExcursions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalmExcursions.swift; sourceTree = "<group>"; };
 		4D30C0012FF5000100000001 /* GenerateReportView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GenerateReportView.swift; sourceTree = "<group>"; };
 		4D30C0022FF5000100000001 /* GenerateReportViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GenerateReportViewModel.swift; sourceTree = "<group>"; };
 		4D30C0032FF5000100000001 /* ReportAGPChartView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReportAGPChartView.swift; sourceTree = "<group>"; };
@@ -2747,6 +2749,7 @@
 				4D21A0062FF8000100000001 /* RootHomeChartViews.swift */,
 				4D21A00A2FF8000100000001 /* RootHomeClockView.swift */,
 				4D21A0CA1FF8000100000001 /* CalmHomeView.swift */,
+				4E0A10050000000000000010 /* CalmExcursions.swift */,
 				4D21A0092FF8000100000001 /* RootHomeFooterViews.swift */,
 				4D21A0052FF8000100000001 /* RootHomeGlucoseReadingView.swift */,
 				4D21A0082FF8000100000001 /* RootHomeStatisticsView.swift */,
@@ -5295,6 +5298,7 @@
 				4D21B0092FF8000100000001 /* RootHomeFooterViews.swift in Sources */,
 				4D21B00A2FF8000100000001 /* RootHomeClockView.swift in Sources */,
 				4D21B0CA1FF8000100000001 /* CalmHomeView.swift in Sources */,
+				4E0A10050000000000000011 /* CalmExcursions.swift in Sources */,
 				4D20C00A2FF1000100000001 /* RootTabView.swift in Sources */,
 				4D31C0012FF5000100000001 /* GenerateReportView.swift in Sources */,
 				4D31C0022FF5000100000001 /* GenerateReportViewModel.swift in Sources */,

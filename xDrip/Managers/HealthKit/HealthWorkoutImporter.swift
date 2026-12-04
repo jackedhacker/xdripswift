@@ -27,6 +27,8 @@ import UIKit
     private let healthStore = HKHealthStore()
     private var coreDataManager: CoreDataManager?
     private var isImporting = false
+    private var observerQuery: HKObserverQuery?
+    private var pollTimer: Timer?
     private let log = OSLog(subsystem: ConstantsLog.subSystem, category: ConstantsLog.categoryApplicationDataTreatments)
 
     var isEnabled: Bool {
@@ -44,7 +46,36 @@ import UIKit
 
     func configure(coreDataManager: CoreDataManager) {
         self.coreDataManager = coreDataManager
+        startWatching()
         importNewWorkouts()
+    }
+
+    /// Workouts recorded on the Watch reach the phone's Health store whenever the Watch syncs,
+    /// usually while xDrip is in the background. Listen for new workouts as they land, and also
+    /// check every few minutes, because xDrip wakes for each glucose reading.
+    private func startWatching() {
+        guard isEnabled, Self.isAvailable else { return }
+        if observerQuery == nil {
+            let query = HKObserverQuery(sampleType: HKObjectType.workoutType(), predicate: nil) { _, completionHandler, error in
+                completionHandler()
+                guard error == nil else { return }
+                Task { @MainActor in HealthWorkoutImporter.shared.importNewWorkouts() }
+            }
+            healthStore.execute(query)
+            observerQuery = query
+        }
+        if pollTimer == nil {
+            pollTimer = Timer.scheduledTimer(withTimeInterval: 5 * 60, repeats: true) { _ in
+                Task { @MainActor in HealthWorkoutImporter.shared.importNewWorkouts() }
+            }
+        }
+    }
+
+    private func stopWatching() {
+        if let observerQuery { healthStore.stop(observerQuery) }
+        observerQuery = nil
+        pollTimer?.invalidate()
+        pollTimer = nil
     }
 
     /// Turns the import on or off. Turning it on asks for permission to read workouts and
@@ -52,6 +83,7 @@ import UIKit
     func setEnabled(_ enabled: Bool, completion: @escaping (Bool) -> Void) {
         guard enabled else {
             isEnabled = false
+            stopWatching()
             completion(false)
             return
         }
@@ -67,6 +99,7 @@ import UIKit
                     if UserDefaults.standard.object(forKey: Key.enabledAt) == nil {
                         UserDefaults.standard.set(Date(), forKey: Key.enabledAt)
                     }
+                    importer.startWatching()
                     importer.importNewWorkouts()
                 }
                 completion(success)

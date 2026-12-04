@@ -79,8 +79,14 @@ struct CalmGlucoseLineChart: View {
     /// Touch-and-drag shows the value and time under the finger.
     var scrubbable: Bool = false
     var lastPointSize: CGFloat = 36
+    /// Called for a quick tap (no drag) on the chart, for example to change the time range.
+    var onTap: (() -> Void)? = nil
 
     @State private var selectedIndex: Int?
+    @State private var isScrubbing = false
+
+    /// How far a touch has to move before it counts as a drag rather than a tap.
+    private static let tapSlop: CGFloat = 8
 
     private static let maximumGap: TimeInterval = 15 * 60
 
@@ -219,13 +225,19 @@ struct CalmGlucoseLineChart: View {
         }
         .chartLegend(.hidden)
         .chartOverlay { proxy in
-            if scrubbable {
+            if scrubbable || onTap != nil {
                 GeometryReader { geometry in
                     Color.clear
                         .contentShape(Rectangle())
                         .gesture(
                             DragGesture(minimumDistance: 0)
                                 .onChanged { value in
+                                    guard scrubbable else { return }
+                                    // with a tap action, wait for real movement so a tap doesn't flash the callout
+                                    if onTap != nil, !isScrubbing {
+                                        guard abs(value.translation.width) > Self.tapSlop, abs(value.translation.width) > abs(value.translation.height) else { return }
+                                    }
+                                    isScrubbing = true
                                     let originX = geometry[proxy.plotAreaFrame].origin.x
                                     guard let date: Date = proxy.value(atX: value.location.x - originX) else { return }
                                     let index = points.indices.min { abs(points[$0].date.timeIntervalSince(date)) < abs(points[$1].date.timeIntervalSince(date)) }
@@ -234,7 +246,15 @@ struct CalmGlucoseLineChart: View {
                                         Self.tick()
                                     }
                                 }
-                                .onEnded { _ in selectedIndex = nil }
+                                .onEnded { value in
+                                    let wasScrubbing = isScrubbing
+                                    isScrubbing = false
+                                    selectedIndex = nil
+                                    if !wasScrubbing, hypot(value.translation.width, value.translation.height) <= Self.tapSlop, let onTap {
+                                        Self.tick()
+                                        onTap()
+                                    }
+                                }
                         )
                 }
             }

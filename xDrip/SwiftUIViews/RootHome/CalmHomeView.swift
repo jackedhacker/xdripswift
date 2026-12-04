@@ -32,6 +32,7 @@ enum CalmHomePalette {
     static let border = Color.black.opacity(0.08)
     static let low = Color(red: 0.78, green: 0.30, blue: 0.24)
     static let high = Color(red: 0.80, green: 0.52, blue: 0.12)
+    static let workout = Color(red: 0.22, green: 0.47, blue: 0.72)
 }
 
 // MARK: - Activity items
@@ -105,6 +106,13 @@ struct CalmChartMarker: Identifiable {
     let title: String
     let amount: String?
     let response: LogGlucoseResponse?
+    /// Workouts only: how long it lasted, so the chart can show the whole stretch.
+    var durationMinutes: Double? = nil
+
+    var endDate: Date? {
+        guard let durationMinutes, durationMinutes > 0 else { return nil }
+        return date.addingTimeInterval(durationMinutes * 60)
+    }
 
     static func load(coreDataManager: CoreDataManager) -> [CalmChartMarker] {
         let entries = TreatmentEntryAccessor(coreDataManager: coreDataManager)
@@ -121,7 +129,8 @@ struct CalmChartMarker: Identifiable {
                 isMeal: $0.treatmentType == .Carbs,
                 title: LogEntryText.title(type: $0.treatmentType, notes: $0.notes),
                 amount: LogEntryText.amount(type: $0.treatmentType, value: $0.value),
-                response: LogGlucoseResponse.compute(type: $0.treatmentType, date: $0.date, value: $0.value, readings: readings)
+                response: LogGlucoseResponse.compute(type: $0.treatmentType, date: $0.date, value: $0.value, readings: readings),
+                durationMinutes: $0.treatmentType == .Exercise ? $0.value : nil
             )
         }
     }
@@ -931,11 +940,40 @@ struct CalmTrendChart: View {
                 )
             }
 
+            // fork: each workout shades the time it lasted, labelled with its length
+            ForEach(visibleWorkouts) { workout in
+                RectangleMark(
+                    xStart: .value("Workout start", workout.start),
+                    xEnd: .value("Workout end", workout.end),
+                    yStart: .value("Bottom", yMin),
+                    yEnd: .value("Top", yMax)
+                )
+                .foregroundStyle(CalmHomePalette.workout.opacity(0.10))
+                .annotation(position: .overlay, alignment: .topLeading, spacing: 0) {
+                    Text(workout.label)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(CalmHomePalette.workout)
+                        .padding(.leading, 3)
+                        .padding(.top, 2)
+                        .fixedSize()
+                }
+            }
+
             ForEach(points) { point in
-                LineMark(x: .value("Time", point.date), y: .value("Glucose", point.value))
+                LineMark(x: .value("Time", point.date), y: .value("Glucose", point.value), series: .value("Series", "glucose"))
                     .interpolationMethod(.catmullRom)
                     .foregroundStyle(CalmHomePalette.line)
                     .lineStyle(StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+            }
+
+            // fork: the line turns blue while the workout was going on
+            ForEach(visibleWorkouts) { workout in
+                ForEach(points.filter { $0.date >= workout.start.addingTimeInterval(-150) && $0.date <= workout.end.addingTimeInterval(150) }) { point in
+                    LineMark(x: .value("Time", point.date), y: .value("Glucose", point.value), series: .value("Series", workout.id))
+                        .interpolationMethod(.catmullRom)
+                        .foregroundStyle(CalmHomePalette.workout)
+                        .lineStyle(StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
+                }
             }
 
             ForEach(visibleMarkers(points: points)) { marker in
@@ -943,7 +981,7 @@ struct CalmTrendChart: View {
                     .symbol {
                         ZStack {
                             Circle().fill(Color.white)
-                            Circle().strokeBorder(marker.isMeal ? CalmHomePalette.high : CalmHomePalette.line, lineWidth: 1.5)
+                            Circle().strokeBorder(marker.isMeal ? CalmHomePalette.high : CalmHomePalette.workout, lineWidth: 1.5)
                             Image(systemName: marker.isMeal ? "fork.knife" : "figure.run")
                                 .font(.system(size: 9, weight: .semibold))
                                 .foregroundStyle(CalmHomePalette.ink)
@@ -1082,6 +1120,29 @@ struct CalmTrendChart: View {
         let date: Date
         let value: Double
         let isMeal: Bool
+    }
+
+    private struct WorkoutSpan: Identifiable {
+        let id: String
+        let start: Date
+        let end: Date
+        let label: String
+    }
+
+    /// Workouts that overlap the visible range, clipped to it.
+    private var visibleWorkouts: [WorkoutSpan] {
+        markers.compactMap { marker in
+            guard !marker.isMeal, let end = marker.endDate, let minutes = marker.durationMinutes,
+                  end > chartState.startDate, marker.date < chartState.endDate else { return nil }
+            let total = Int(minutes.rounded())
+            let label = total >= 60 ? "\(total / 60)h\(total % 60 == 0 ? "" : " \(total % 60)m")" : "\(total) min"
+            return WorkoutSpan(
+                id: "workout-" + marker.id,
+                start: max(marker.date, chartState.startDate),
+                end: min(end, chartState.endDate),
+                label: label
+            )
+        }
     }
 
     /// Markers inside the visible range, placed on the glucose line at their time.

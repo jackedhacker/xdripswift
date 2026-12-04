@@ -536,7 +536,7 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
                     }
                     .buttonStyle(.plain)
                     Spacer()
-                    Text(isChartLive ? "Drag for earlier · tap to log" : chartWindowText)
+                    Text(isChartLive ? "Drag line to read · chart to scroll" : chartWindowText)
                         .font(.system(size: 13))
                         .foregroundStyle(CalmHomePalette.secondaryInk)
                 }
@@ -1223,6 +1223,11 @@ struct CalmTrendChart: View {
     var onPanEnded: ((CGFloat, CGFloat, CGFloat) -> Void)? = nil
 
     @State private var selectedMarkerID: String?
+    /// Set when a drag starts: on the line it moves the focus dot, elsewhere it moves the chart.
+    @State private var dragMovesDot = false
+
+    /// How close to the line (in points) a drag has to start to move the dot instead of the chart.
+    private static let lineGrabDistance: CGFloat = 30
 
     /// The right edge is now (not scrolled back).
     private var isLive: Bool { chartState.endDate.timeIntervalSinceNow > -90 }
@@ -1400,16 +1405,31 @@ struct CalmTrendChart: View {
                 // keeps scrolling. A tap picks the reading under the finger.
                 let plot = geometry[proxy.plotAreaFrame]
                 CalmChartTouchView(
-                    onPan: { phase, translation, velocity in
+                    onPan: { phase, location, translation, velocity in
                         switch phase {
                         case .began:
-                            selectedMarkerID = nil
-                            selectedDate = nil
-                            onPan?(translation, Date(), plot.width)
+                            // where the finger first went down, before the drag got going
+                            let start = CGPoint(x: location.x - translation.x - plot.origin.x, y: location.y - translation.y - plot.origin.y)
+                            dragMovesDot = isNearLine(start, proxy: proxy, points: points)
+                            if dragMovesDot {
+                                scrub(toX: location.x - plot.origin.x, proxy: proxy, points: points)
+                            } else {
+                                selectedMarkerID = nil
+                                selectedDate = nil
+                                onPan?(translation.x, Date(), plot.width)
+                            }
                         case .changed:
-                            onPan?(translation, Date(), plot.width)
+                            if dragMovesDot {
+                                scrub(toX: location.x - plot.origin.x, proxy: proxy, points: points)
+                            } else {
+                                onPan?(translation.x, Date(), plot.width)
+                            }
                         case .ended:
-                            onPanEnded?(translation, velocity, plot.width)
+                            // the dot stays where it was let go, so the log buttons can use it
+                            if !dragMovesDot {
+                                onPanEnded?(translation.x, velocity, plot.width)
+                            }
+                            dragMovesDot = false
                         }
                     },
                     onTap: { location in
@@ -1514,6 +1534,37 @@ struct CalmTrendChart: View {
         }
     }
 
+    /// Whether a point (in plot coordinates) is on or close to the glucose line.
+    private func isNearLine(_ point: CGPoint, proxy: ChartProxy, points: [Point]) -> Bool {
+        guard let date: Date = proxy.value(atX: point.x) else { return false }
+        // check the readings either side of the finger, so a steep stretch still counts
+        let nearby = points.filter { abs($0.date.timeIntervalSince(date)) <= 10 * 60 }
+        return nearby.contains { reading in
+            guard let x = proxy.position(forX: reading.date), let y = proxy.position(forY: reading.value) else { return false }
+            return hypot(x - point.x, y - point.y) <= Self.lineGrabDistance
+        }
+    }
+
+    /// Drag along the line: the focus dot follows the finger, snapping onto meals and workouts.
+    private func scrub(toX x: CGFloat, proxy: ChartProxy, points: [Point]) {
+        guard let date: Date = proxy.value(atX: x) else { return }
+        let snapDistance = chartState.endDate.timeIntervalSince(chartState.startDate) * 0.03
+        let marker = visibleMarkers(points: points)
+            .filter { abs($0.date.timeIntervalSince(date)) <= snapDistance }
+            .min { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }
+        guard let index = closestIndex(to: marker?.date ?? date, in: points) else { return }
+        let picked = points[index].date
+
+        if marker?.id != selectedMarkerID {
+            selectedMarkerID = marker?.id
+            if marker != nil { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
+        }
+        if picked != selectedDate {
+            selectedDate = picked
+            if marker == nil { UISelectionFeedbackGenerator().selectionChanged() }
+        }
+    }
+
     /// Tap: pick the reading (or the meal or workout) under the finger; tapping it again clears it.
     private func select(atX x: CGFloat, proxy: ChartProxy, points: [Point]) {
         guard let date: Date = proxy.value(atX: x) else { return }
@@ -1599,7 +1650,8 @@ private extension View {
 private struct CalmChartTouchView: UIViewRepresentable {
     enum Phase { case began, changed, ended }
 
-    var onPan: (Phase, CGFloat, CGFloat) -> Void
+    /// Phase, finger location, translation since the start, horizontal velocity.
+    var onPan: (Phase, CGPoint, CGPoint, CGFloat) -> Void
     var onTap: (CGPoint) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -1621,16 +1673,17 @@ private struct CalmChartTouchView: UIViewRepresentable {
     }
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        var onPan: (Phase, CGFloat, CGFloat) -> Void = { _, _, _ in }
+        var onPan: (Phase, CGPoint, CGPoint, CGFloat) -> Void = { _, _, _, _ in }
         var onTap: (CGPoint) -> Void = { _ in }
 
         @objc func handlePan(_ pan: UIPanGestureRecognizer) {
-            let translation = pan.translation(in: pan.view).x
+            let location = pan.location(in: pan.view)
+            let translation = pan.translation(in: pan.view)
             let velocity = pan.velocity(in: pan.view).x
             switch pan.state {
-            case .began: onPan(.began, translation, velocity)
-            case .changed: onPan(.changed, translation, velocity)
-            case .ended, .cancelled, .failed: onPan(.ended, translation, pan.state == .ended ? velocity : 0)
+            case .began: onPan(.began, location, translation, velocity)
+            case .changed: onPan(.changed, location, translation, velocity)
+            case .ended, .cancelled, .failed: onPan(.ended, location, translation, pan.state == .ended ? velocity : 0)
             default: break
             }
         }

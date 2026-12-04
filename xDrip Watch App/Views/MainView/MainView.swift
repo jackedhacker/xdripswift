@@ -19,7 +19,7 @@ struct MainView: View {
     let showsAGPBackground: Bool
 
     // get the array of different hour ranges from the constants file
-    // we'll move through this array as the user swipes left/right on the chart
+    // we'll move through this array as the user taps the chart
     let hoursToShow: [Double] = ConstantsAppleWatch.hoursToShow
 
     @Binding var hoursToShowIndex: Int
@@ -131,24 +131,6 @@ struct MainView: View {
                             .padding([.trailing, .bottom], 3)
                             .allowsHitTesting(false)
                     }
-                    // make the full chart rectangle respond to swipes, not only the visible chart marks
-                    .contentShape(Rectangle())
-                    .simultaneousGesture(
-                        DragGesture(minimumDistance: 80, coordinateSpace: .local)
-                            .onEnded({ value in
-                                if value.startLocation.x > value.location.x {
-                                    if hoursToShow[hoursToShowIndex] != hoursToShow.first {
-                                        hoursToShowIndex -= 1
-                                        // refresh the chart end date so both glucose and AGP use the new range immediately
-                                        chartRangeEndDate = Date()
-                                    }
-                                } else if hoursToShow[hoursToShowIndex] != hoursToShow.last {
-                                    hoursToShowIndex += 1
-                                    // refresh the chart end date so both glucose and AGP use the new range immediately
-                                    chartRangeEndDate = Date()
-                                }
-                            })
-                    )
 
                 MainViewDataSourceView()
                     .fixedSize(horizontal: false, vertical: true)
@@ -198,9 +180,18 @@ struct MainView: View {
             endDate: chartRangeEndDate,
             agpPoints: agpPoints?.map { CalmAGPBand(date: $0.date, p5MgDl: $0.p5MgDl, p25MgDl: $0.p25MgDl, p75MgDl: $0.p75MgDl, p95MgDl: $0.p95MgDl) },
             scrubbable: scrubbable,
-            lastPointSize: 30
+            lastPointSize: 30,
+            // fork: tap the chart to step through the time ranges (wraps back to the shortest)
+            onTap: scrubbable ? { cycleRange() } : nil
         )
         .padding(.horizontal, 4)
+    }
+
+    private func cycleRange() {
+        hoursToShowIndex = (hoursToShowIndex + 1) % hoursToShow.count
+        // refresh the chart end date so both glucose and AGP use the new range immediately
+        chartRangeEndDate = Date()
+        requestAGPBackgroundIfNeeded(endDate: chartRangeEndDate)
     }
 
     private var chartRangeLabel: String {

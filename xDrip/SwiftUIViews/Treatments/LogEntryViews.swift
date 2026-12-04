@@ -351,7 +351,7 @@ struct LogEntryEditorView: View {
     private static let workoutMinutes = [15, 30, 45, 60, 90]
     private let log = OSLog(subsystem: ConstantsLog.subSystem, category: ConstantsLog.categoryApplicationDataTreatments)
 
-    init(coreDataManager: CoreDataManager, kind: LogEntryKind, entry: TreatmentEntry?, onSave: @escaping () -> Void, onCancel: (() -> Void)?) {
+    init(coreDataManager: CoreDataManager, kind: LogEntryKind, entry: TreatmentEntry?, initialDate: Date? = nil, onSave: @escaping () -> Void, onCancel: (() -> Void)?) {
         self.coreDataManager = coreDataManager
         self.kind = kind
         self.entry = entry
@@ -359,7 +359,7 @@ struct LogEntryEditorView: View {
         self.onCancel = onCancel
         _name = State(initialValue: entry?.notes ?? (kind == .workout ? "Walk" : ""))
         _amountText = State(initialValue: entry.map { $0.value > 0 ? $0.value.stringWithoutTrailingZeroes : "" } ?? (kind == .workout ? "30" : ""))
-        _date = State(initialValue: entry?.date ?? Date())
+        _date = State(initialValue: entry?.date ?? initialDate ?? Date())
     }
 
     private var isEditing: Bool { entry != nil }

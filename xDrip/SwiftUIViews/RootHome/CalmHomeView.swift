@@ -136,6 +136,68 @@ struct CalmChartMarker: Identifiable {
     }
 }
 
+/// A clear rise in the last day with no meal or workout logged near it, so the home screen can
+/// ask what happened.
+struct CalmSpikePrompt: Equatable {
+    /// Where the rise began (the low point before it).
+    let riseStart: Date
+    let peakDate: Date
+    let riseMgDl: Double
+
+    static let minimumRiseMgDl: Double = 40
+    private static let lookBack: TimeInterval = 90 * 60
+    private static let dismissedKey = "calmSpikePromptDismissed"
+
+    static func find(coreDataManager: CoreDataManager, markers: [CalmChartMarker], now: Date = Date()) -> CalmSpikePrompt? {
+        let readings = LogGlucoseResponse.readings(coreDataManager: coreDataManager, from: now.addingTimeInterval(-24 * 3600), to: now)
+        let dismissed = (UserDefaults.standard.array(forKey: dismissedKey) as? [Double] ?? []).map { Date(timeIntervalSince1970: $0) }
+
+        var spikes: [CalmSpikePrompt] = []
+        var floorDate = Date.distantPast
+        var i = 0
+        while i < readings.count {
+            let reading = readings[i]
+            let windowStart = max(reading.date.addingTimeInterval(-lookBack), floorDate)
+            let low = readings[..<i].filter { $0.date >= windowStart }.min { $0.value < $1.value }
+            guard let low, reading.value - low.value >= minimumRiseMgDl else {
+                i += 1
+                continue
+            }
+            // follow the rise up to its highest point in the next 90 minutes
+            var peakIndex = i
+            var j = i + 1
+            while j < readings.count, readings[j].date.timeIntervalSince(reading.date) <= lookBack {
+                if readings[j].value > readings[peakIndex].value { peakIndex = j }
+                j += 1
+            }
+            let peak = readings[peakIndex]
+            spikes.append(CalmSpikePrompt(riseStart: low.date, peakDate: peak.date, riseMgDl: peak.value - low.value))
+            floorDate = peak.date
+            // move past this spike before looking for the next one
+            i = peakIndex + 1
+            while i < readings.count, readings[i].date.timeIntervalSince(peak.date) < 45 * 60 { i += 1 }
+        }
+
+        return spikes.reversed().first { spike in
+            let explained = markers.contains { marker in
+                if marker.date >= spike.riseStart.addingTimeInterval(-lookBack) && marker.date <= spike.peakDate { return true }
+                if let end = marker.endDate, spike.riseStart >= marker.date, spike.riseStart <= end.addingTimeInterval(30 * 60) { return true }
+                return false
+            }
+            let wasDismissed = dismissed.contains { abs($0.timeIntervalSince(spike.riseStart)) < 45 * 60 }
+            return !explained && !wasDismissed
+        }
+    }
+
+    /// "Nothing" was the answer: don't ask about this spike again.
+    static func dismiss(_ spike: CalmSpikePrompt) {
+        let cutoff = Date().addingTimeInterval(-3 * 24 * 3600).timeIntervalSince1970
+        var stored = (UserDefaults.standard.array(forKey: dismissedKey) as? [Double] ?? []).filter { $0 > cutoff }
+        stored.append(spike.riseStart.timeIntervalSince1970)
+        UserDefaults.standard.set(stored, forKey: dismissedKey)
+    }
+}
+
 /// Time in range for one calendar day, for the home screen's "Last 7 days" strip.
 struct CalmDaySummary: Identifiable {
     let date: Date
@@ -202,11 +264,15 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
     let snoozeSystemImage: String
     let actions: RootHomeActions
     let openLog: (TreatmentEditorState) -> Void
+    var spike: CalmSpikePrompt? = nil
+    var dismissSpike: () -> Void = {}
     @ViewBuilder let banner: () -> Banner
     @ViewBuilder let therapy: () -> Therapy
 
     private let isMgDl = UserDefaults.standard.bloodGlucoseUnitIsMgDl
     @State private var appeared = false
+    /// Time held on the chart, waiting for "meal or workout?".
+    @State private var logAtDate: Date?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -218,6 +284,7 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
                 heroCard.calmEntrance(2, appeared)
                 therapy()
                 trendCard.calmEntrance(3, appeared)
+                if let spike { spikeCard(spike).transition(.opacity.combined(with: .move(edge: .top))) }
                 if showsStatistics { statTiles.calmEntrance(4, appeared) }
                 if week.contains(where: { $0.sampleCount > 0 }) { weekStrip.calmEntrance(4, appeared) }
                 if showsSensor && !sensor.title.isEmpty { sensorCard.calmEntrance(5, appeared) }
@@ -416,8 +483,22 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
 
             rangePicker
 
-            CalmTrendChart(chartState: chartState, isMgDl: isMgDl, markers: markers)
+            CalmTrendChart(chartState: chartState, isMgDl: isMgDl, markers: markers, onHold: { date in
+                // snap to 5 minutes, never in the future
+                let snapped = Date(timeIntervalSince1970: (date.timeIntervalSince1970 / 300).rounded() * 300)
+                logAtDate = min(snapped, Date())
+            })
                 .frame(height: 200)
+                .confirmationDialog(
+                    logAtDate.map { "Log at \($0.formatted(date: .omitted, time: .shortened))" } ?? "",
+                    isPresented: Binding(get: { logAtDate != nil }, set: { if !$0 { logAtDate = nil } }),
+                    titleVisibility: .visible,
+                    presenting: logAtDate
+                ) { date in
+                    Button("Meal") { openLog(.addMealAt(date)) }
+                    Button("Workout") { openLog(.addWorkoutAt(date)) }
+                    Button("Cancel", role: .cancel) {}
+                }
 
             HStack {
                 Button(action: actions.showStatistics) {
@@ -430,7 +511,7 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
                 }
                 .buttonStyle(.plain)
                 Spacer()
-                Text("Touch chart to explore")
+                Text("Drag to explore · hold to log")
                     .font(.system(size: 13))
                     .foregroundStyle(CalmHomePalette.secondaryInk)
             }
@@ -441,6 +522,57 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
                 .fill(CalmHomePalette.card)
                 .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(CalmHomePalette.border, lineWidth: 1))
         )
+    }
+
+    private func spikeCard(_ spike: CalmSpikePrompt) -> some View {
+        let rise = isMgDl ? spike.riseMgDl : spike.riseMgDl * ConstantsBloodGlucose.mgDlToMmoll
+        let riseText = rise.formatted(.number.precision(.fractionLength(isMgDl ? 0 : 1)))
+        let day = Calendar.current.isDateInToday(spike.riseStart) ? "" : "yesterday "
+        let time = spike.riseStart.formatted(date: .omitted, time: .shortened)
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(CalmHomePalette.ink)
+                    .frame(width: 26, height: 26)
+                    .background(Circle().fill(CalmHomePalette.highPill))
+                Text("Looks like there was a spike")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(CalmHomePalette.ink)
+            }
+            Text("Glucose rose \(riseText) \(isMgDl ? Texts_Common.mgdl : Texts_Common.mmol) from about \(day)\(time). Was there a meal or activity?")
+                .font(.system(size: 15))
+                .foregroundStyle(CalmHomePalette.secondaryInk)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 10) {
+                spikeButton("Meal", systemImage: "fork.knife") { openLog(.addMealAt(spike.riseStart)) }
+                spikeButton("Workout", systemImage: "figure.run") { openLog(.addWorkoutAt(spike.riseStart)) }
+                Spacer(minLength: 0)
+                Button("Nothing") { withAnimation(.easeOut(duration: 0.2)) { dismissSpike() } }
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(CalmHomePalette.secondaryInk)
+                    .buttonStyle(.plain)
+            }
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .fill(CalmHomePalette.card)
+                .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(CalmHomePalette.border, lineWidth: 1))
+        )
+    }
+
+    private func spikeButton(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(CalmHomePalette.ink)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .background(Capsule().fill(CalmHomePalette.sageTile))
+        }
+        .buttonStyle(.plain)
     }
 
     private var rangePicker: some View {
@@ -873,6 +1005,8 @@ struct CalmTrendChart: View {
     let chartState: GlucoseChartState
     let isMgDl: Bool
     var markers: [CalmChartMarker] = []
+    /// Press and hold on the chart: the time under the finger.
+    var onHold: ((Date) -> Void)? = nil
 
     @State private var selectedIndex: Int?
     @State private var selectedMarkerID: String?
@@ -1055,6 +1189,12 @@ struct CalmTrendChart: View {
                             selectedIndex = nil
                             selectedMarkerID = nil
                         }
+                    },
+                    onLongPress: { location in
+                        let x = location.x - geometry[proxy.plotAreaFrame].origin.x
+                        guard let onHold, let date: Date = proxy.value(atX: x) else { return }
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        onHold(min(max(date, chartState.startDate), chartState.endDate))
                     }
                 )
             }
@@ -1237,6 +1377,7 @@ private extension View {
 private struct HorizontalScrubView: UIViewRepresentable {
     var onChanged: (CGPoint) -> Void
     var onEnded: () -> Void
+    var onLongPress: (CGPoint) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -1246,17 +1387,29 @@ private struct HorizontalScrubView: UIViewRepresentable {
         let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handle(_:)))
         pan.delegate = context.coordinator
         view.addGestureRecognizer(pan)
+        // holding still (no sideways drag) asks to log a meal or workout at that time
+        let hold = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleHold(_:)))
+        hold.minimumPressDuration = 0.45
+        hold.allowableMovement = 10
+        view.addGestureRecognizer(hold)
         return view
     }
 
     func updateUIView(_ uiView: UIView, context: Context) {
         context.coordinator.onChanged = onChanged
         context.coordinator.onEnded = onEnded
+        context.coordinator.onLongPress = onLongPress
     }
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var onChanged: (CGPoint) -> Void = { _ in }
         var onEnded: () -> Void = {}
+        var onLongPress: (CGPoint) -> Void = { _ in }
+
+        @objc func handleHold(_ hold: UILongPressGestureRecognizer) {
+            guard hold.state == .began else { return }
+            onLongPress(hold.location(in: hold.view))
+        }
 
         @objc func handle(_ pan: UIPanGestureRecognizer) {
             switch pan.state {

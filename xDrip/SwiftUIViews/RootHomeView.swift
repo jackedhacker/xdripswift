@@ -88,6 +88,7 @@ struct RootHomeView: View {
     @AppStorage(UserDefaults.Key.useClassicHomeLayout.rawValue) private var useClassicHomeLayout = false
     @State private var calmActivityItems: [CalmHomeActivityItem] = []
     @State private var calmChartMarkers: [CalmChartMarker] = []
+    @State private var calmSpike: CalmSpikePrompt?
     @State private var calmLogEditorState: TreatmentEditorState?
     @State private var calmWeek: [CalmDaySummary] = []
 
@@ -331,6 +332,11 @@ struct RootHomeView: View {
             snoozeSystemImage: state.controls.snoozeSystemImage,
             actions: actions,
             openLog: { calmLogEditorState = $0 },
+            spike: calmSpike,
+            dismissSpike: {
+                if let calmSpike { CalmSpikePrompt.dismiss(calmSpike) }
+                reloadCalmActivity()
+            },
             banner: {
                 if let issue = sensorHealthIssueManager.visibleIssue {
                     SensorHealthBannerView(
@@ -384,6 +390,7 @@ struct RootHomeView: View {
     private func reloadCalmActivity() {
         calmActivityItems = CalmHomeActivityItem.load(coreDataManager: coreDataManager)
         calmChartMarkers = CalmChartMarker.load(coreDataManager: coreDataManager)
+        calmSpike = CalmSpikePrompt.find(coreDataManager: coreDataManager, markers: calmChartMarkers)
         calmWeek = CalmDaySummary.load(coreDataManager: coreDataManager)
     }
 

@@ -306,6 +306,11 @@ struct CalmFoodImpactView: View {
         NavigationStack {
             List {
                 Section {
+                    HStack(spacing: 12) {
+                        KelexAvatar(size: 44)
+                        Text(report.hasContent ? "Analysis complete. Here is what moves your glucose." : "Kelex is still gathering records.")
+                            .font(.headline)
+                    }
                     Text(report.hasContent
                          ? "From \(report.scoredCount) meals and drinks in the last 8 weeks that have readings around them. Your usual rise is +\(LogGlucoseResponse.formatDelta(report.usualRise)). This updates as you log, and always covers everything logged so far."
                          : "Log a few more named meals and drinks. Each one is scored once 2 hours of readings follow it, and patterns appear after a handful.")

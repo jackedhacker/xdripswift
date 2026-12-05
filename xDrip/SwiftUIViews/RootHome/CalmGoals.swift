@@ -469,10 +469,13 @@ struct CalmGoalsCard: View {
             }
 
             if progress.isEmpty {
-                Text("Set a goal to track it here: A1c, weight, time in range, fiber, workouts and more.")
-                    .font(.system(size: 14))
-                    .foregroundStyle(CalmHomePalette.secondaryInk)
-                    .fixedSize(horizontal: false, vertical: true)
+                HStack(alignment: .center, spacing: 12) {
+                    KelexPortrait(size: 58)
+                    Text("Kelex is standing by. Set a goal and I'll track it here: A1c, weight, time in range, fiber, workouts and more.")
+                        .font(.system(size: 14))
+                        .foregroundStyle(CalmHomePalette.secondaryInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach([CalmGoalKind.timeInRange, .labA1c, .weight, .fiber, .activeMinutesPerWeek]) { kind in

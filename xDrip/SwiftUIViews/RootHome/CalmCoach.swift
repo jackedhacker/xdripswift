@@ -688,7 +688,7 @@ struct CalmCoachView: View {
     private var intro: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 14) {
-                KelexAvatar(size: 56)
+                KelexPortrait(size: 92)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Kelex, at your service.").font(.headline)
                     Text("I keep your records: readings, meals, drinks, workouts and goals.")
@@ -1060,16 +1060,35 @@ struct CalmCoachHistoryView: View {
     }
 }
 
-/// Kelex's crystal emblem in a deep-space disc.
+/// Kelex's face in a crystal-rimmed disc.
 struct KelexAvatar: View {
     var size: CGFloat = 32
 
     var body: some View {
-        Circle()
-            .fill(LinearGradient(colors: [Color(red: 0.10, green: 0.27, blue: 0.52), CalmHomePalette.hero], startPoint: .topLeading, endPoint: .bottomTrailing))
-            .overlay(Image("KelexEmblem").resizable().scaledToFit().padding(size * 0.12))
-            .overlay(Circle().strokeBorder(CalmHomePalette.heroLines.opacity(0.6), lineWidth: 1))
+        Image("KelexFace")
+            .resizable()
+            .scaledToFill()
             .frame(width: size, height: size)
+            .clipShape(Circle())
+            .overlay(Circle().strokeBorder(
+                LinearGradient(colors: [Color(red: 0.75, green: 0.92, blue: 1.0), CalmHomePalette.heroLines], startPoint: .topLeading, endPoint: .bottomTrailing),
+                lineWidth: max(1, size * 0.04)
+            ))
+            .shadow(color: Color(red: 0.35, green: 0.75, blue: 1.0).opacity(0.35), radius: size * 0.12)
+            .accessibilityHidden(true)
+    }
+}
+
+/// The full Kelex portrait in its crystal hexagon.
+struct KelexPortrait: View {
+    var size: CGFloat = 96
+
+    var body: some View {
+        Image("KelexHex")
+            .resizable()
+            .scaledToFit()
+            .frame(width: size, height: size)
+            .shadow(color: Color(red: 0.35, green: 0.75, blue: 1.0).opacity(0.4), radius: size * 0.08)
             .accessibilityHidden(true)
     }
 }

@@ -428,7 +428,7 @@ struct CalmQuickLogView: View {
                     Button(action: parse) {
                         HStack(spacing: 6) {
                             if isParsing { ProgressView().tint(.white) }
-                            Text(isParsing ? "Reading…" : "Log it").font(.headline)
+                            Text(isParsing ? "Kelex is reading…" : "Log it").font(.headline)
                         }
                         .foregroundStyle(.white)
                         .padding(.horizontal, 18)
@@ -497,7 +497,10 @@ struct CalmQuickLogView: View {
 
     private var readyToLog: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Ready to log").font(.headline)
+            HStack(spacing: 8) {
+                KelexAvatar(size: 24)
+                Text("Kelex prepared these").font(.headline)
+            }
             ForEach(drafts) { draft in
                 HStack(spacing: 12) {
                     Image(systemName: draft.kind.systemImage)
@@ -597,7 +600,7 @@ struct CalmQuickLogView: View {
     private var toastView: some View {
         if let toast {
             HStack(spacing: 12) {
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(CalmHomePalette.steadyPill)
+                KelexAvatar(size: 26)
                 Text(toast.text).lineLimit(1)
                 Spacer()
                 Button("Undo") {

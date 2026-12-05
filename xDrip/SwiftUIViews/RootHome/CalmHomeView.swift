@@ -455,15 +455,12 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(CalmHomePalette.hero)
-                .frame(width: 34, height: 34)
-                .overlay(
-                    Image("KelexEmblem")
-                        .resizable()
-                        .scaledToFit()
-                        .padding(3)
-                )
+            // tapping Kelex opens Ask Kelex
+            Button { openCoach(nil) } label: {
+                KelexAvatar(size: 36)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Ask Kelex")
             Text("Kelex")
                 .font(.system(size: 24, weight: .bold, design: .rounded))
                 .foregroundStyle(CalmHomePalette.ink)

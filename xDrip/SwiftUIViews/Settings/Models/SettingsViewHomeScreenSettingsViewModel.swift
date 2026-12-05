@@ -151,7 +151,7 @@ class SettingsViewHomeScreenSettingsViewModel: NSObject, SettingsViewModelProtoc
                     CalmAppearance.apply()
                 }
             )),
-            SettingsRow(id: "homeScreen.useClassicHomeLayout", title: Texts_SettingsView.useClassicHomeLayout, control: .toggle(isOn: { UserDefaults.standard.useClassicHomeLayout }, setIsOn: { UserDefaults.standard.useClassicHomeLayout = $0 })),
+            SettingsRow(id: "homeScreen.useClassicHomeLayout", title: Texts_SettingsView.useClassicHomeLayout, control: .toggle(isOn: { UserDefaults.standard.useClassicHomeLayout }, setIsOn: { UserDefaults.standard.useClassicHomeLayout = $0; CalmAppearance.apply() })),
             // Display-only: replaces the home screen chart glucose with generated test data. Alerts, uploads and stored data are untouched.
             SettingsRow(id: "homeScreen.demoModeEnabled", title: Texts_SettingsView.demoModeEnabled, control: .toggle(isOn: { UserDefaults.standard.demoModeEnabled }, setIsOn: { UserDefaults.standard.demoModeEnabled = $0 }))
         ]

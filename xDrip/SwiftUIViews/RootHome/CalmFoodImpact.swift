@@ -357,7 +357,7 @@ struct CalmFoodImpactView: View {
                             askCoach("Which foods and drinks affect me the most, and what swaps would help?")
                         }
                     } label: {
-                        Label("Ask what to swap", systemImage: "sparkles")
+                        Label("Ask Kelex what to swap", systemImage: "sparkles")
                     }
                 }
 

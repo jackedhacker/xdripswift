@@ -500,7 +500,7 @@ struct CalmGoalsCard: View {
             Button {
                 askCoach(progress.isEmpty ? "What goals would make sense for me, based on my data?" : "How am I doing on my goals, and what could help me reach them?")
             } label: {
-                Label(progress.isEmpty ? "Ask what to aim for" : "Ask how to get there", systemImage: "sparkles")
+                Label(progress.isEmpty ? "Ask Kelex what to aim for" : "Ask Kelex how to get there", systemImage: "sparkles")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(CalmHomePalette.line)
             }

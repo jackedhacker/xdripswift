@@ -12,6 +12,7 @@ import SwiftUI
 /// Presents CGM, AGP and trend statistics for the selected period.
 struct StatisticsView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.calmWindowColorScheme) private var windowColorScheme
     @StateObject private var viewModel: StatisticsViewModel
     @State private var isShowingReportGenerator = false
     @State private var selectedPage: StatisticsPage = .cgmData
@@ -36,7 +37,7 @@ struct StatisticsView: View {
         .toolbarBackground(StatisticsCalmStyle.background, for: .navigationBar)
         .toolbarColorScheme(StatisticsCalmStyle.isOn ? .light : nil, for: .navigationBar)
         .environment(\.agpUsesLightPalette, StatisticsCalmStyle.isOn)
-        .environment(\.colorScheme, StatisticsCalmStyle.isOn ? (CalmAppearance.resolvedStyle == .dark ? .dark : .light) : .dark)
+        .environment(\.colorScheme, StatisticsCalmStyle.isOn ? windowColorScheme : .dark)
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 OnlineHelpButton(topic: .statistics, tint: StatisticsCalmStyle.isOn ? CalmHomePalette.line : ConstantsAppColors.toolbarAction)

@@ -13,29 +13,34 @@ import SwiftUI
 // MARK: - Palette
 
 enum CalmHomePalette {
+    // Kelex: icy crystal and deep space blue, with the yellow sun as the warm accent.
     // Page surfaces and text follow light or dark appearance (see CalmAppearance).
-    static let background = dynamic(light: (0.965, 0.965, 0.945), dark: (0.063, 0.082, 0.075))
-    static let card = dynamic(light: (1, 1, 1), dark: (0.110, 0.137, 0.125))
-    static let ink = dynamic(light: (0.11, 0.19, 0.17), dark: (0.91, 0.93, 0.90))
-    static let secondaryInk = dynamic(light: (0.37, 0.43, 0.40), dark: (0.62, 0.68, 0.65))
-    static let line = dynamic(light: (0.27, 0.47, 0.36), dark: (0.47, 0.72, 0.56))
-    static let band = dynamic(light: (0.91, 0.94, 0.87), dark: (0.13, 0.19, 0.15))
-    static let guide = dynamic(light: (0.70, 0.75, 0.70), dark: (0.36, 0.42, 0.39))
-    static let sageTile = dynamic(light: (0.90, 0.92, 0.86), dark: (0.15, 0.20, 0.17))
-    static let sandTile = dynamic(light: (0.94, 0.92, 0.87), dark: (0.19, 0.18, 0.15))
-    static let segmentTrack = dynamic(light: (0.93, 0.94, 0.91), dark: (0.15, 0.18, 0.17))
-    static let border = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor.white.withAlphaComponent(0.08) : UIColor.black.withAlphaComponent(0.08) })
-    static let low = dynamic(light: (0.78, 0.30, 0.24), dark: (0.93, 0.47, 0.40))
-    static let high = dynamic(light: (0.80, 0.52, 0.12), dark: (0.93, 0.66, 0.30))
-    static let workout = dynamic(light: (0.22, 0.47, 0.72), dark: (0.45, 0.66, 0.90))
+    static let background = dynamic(light: (0.955, 0.968, 0.985), dark: (0.035, 0.055, 0.11))
+    static let card = dynamic(light: (1, 1, 1), dark: (0.07, 0.10, 0.18))
+    static let ink = dynamic(light: (0.06, 0.11, 0.22), dark: (0.90, 0.94, 0.99))
+    static let secondaryInk = dynamic(light: (0.36, 0.42, 0.53), dark: (0.60, 0.67, 0.78))
+    static let line = dynamic(light: (0.13, 0.42, 0.78), dark: (0.45, 0.72, 0.98))
+    static let band = dynamic(light: (0.89, 0.93, 0.98), dark: (0.09, 0.15, 0.26))
+    static let guide = dynamic(light: (0.70, 0.76, 0.85), dark: (0.30, 0.38, 0.50))
+    /// Icy tile (named for the original sage).
+    static let sageTile = dynamic(light: (0.90, 0.94, 0.99), dark: (0.10, 0.16, 0.27))
+    /// Pale sun-gold tile.
+    static let sandTile = dynamic(light: (0.98, 0.95, 0.87), dark: (0.20, 0.17, 0.10))
+    static let segmentTrack = dynamic(light: (0.92, 0.94, 0.97), dark: (0.10, 0.14, 0.22))
+    static let border = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor.white.withAlphaComponent(0.08) : UIColor(red: 0.06, green: 0.11, blue: 0.22, alpha: 0.09) })
+    /// Red sun.
+    static let low = dynamic(light: (0.80, 0.24, 0.24), dark: (0.95, 0.45, 0.42))
+    /// Yellow sun.
+    static let high = dynamic(light: (0.85, 0.58, 0.08), dark: (0.98, 0.74, 0.30))
+    static let workout = dynamic(light: (0.45, 0.33, 0.82), dark: (0.66, 0.56, 0.98))
 
-    // The green hero cards look the same in both appearances.
-    static let hero = Color(red: 0.13, green: 0.23, blue: 0.20)
-    static let heroSecondary = Color(red: 0.80, green: 0.87, blue: 0.80)
-    static let heroLines = Color(red: 0.45, green: 0.58, blue: 0.50)
-    static let steadyPill = Color(red: 0.85, green: 0.91, blue: 0.68)
-    static let lowPill = Color(red: 0.98, green: 0.72, blue: 0.66)
-    static let highPill = Color(red: 0.98, green: 0.84, blue: 0.58)
+    // The hero cards look the same in both appearances: deep space blue with crystal light.
+    static let hero = Color(red: 0.05, green: 0.13, blue: 0.30)
+    static let heroSecondary = Color(red: 0.78, green: 0.89, blue: 0.99)
+    static let heroLines = Color(red: 0.40, green: 0.62, blue: 0.90)
+    static let steadyPill = Color(red: 0.72, green: 0.91, blue: 0.99)
+    static let lowPill = Color(red: 0.99, green: 0.70, blue: 0.68)
+    static let highPill = Color(red: 1.0, green: 0.85, blue: 0.48)
 
     private static func dynamic(light: (Double, Double, Double), dark: (Double, Double, Double)) -> Color {
         Color(UIColor { traits in
@@ -45,8 +50,22 @@ enum CalmHomePalette {
     }
 }
 
-/// Fork: light, dark, or following the iPhone. The app's Info.plist pins light, so the choice is
-/// applied to each window, and "Automatic" reads the system setting from the screen.
+private struct CalmWindowColorSchemeKey: EnvironmentKey {
+    static let defaultValue: ColorScheme = .light
+}
+
+extension EnvironmentValues {
+    /// The window's appearance, passed down past views that force dark, so the calm screens can
+    /// follow the Appearance setting.
+    var calmWindowColorScheme: ColorScheme {
+        get { self[CalmWindowColorSchemeKey.self] }
+        set { self[CalmWindowColorSchemeKey.self] = newValue }
+    }
+}
+
+/// Fork: light, dark, or following the iPhone. Applied to each window; Automatic leaves the
+/// window unspecified so iOS's own setting comes through. The classic layout stays light, as the
+/// app always was.
 enum CalmAppearance: String, CaseIterable {
     case automatic, light, dark
 
@@ -64,32 +83,23 @@ enum CalmAppearance: String, CaseIterable {
         }
     }
 
-    /// The style to show now, resolving Automatic against the iPhone's setting.
-    static var resolvedStyle: UIUserInterfaceStyle {
+    static var windowStyle: UIUserInterfaceStyle {
+        if UserDefaults.standard.useClassicHomeLayout { return .light }
         switch current {
         case .light: return .light
         case .dark: return .dark
-        case .automatic: return UIScreen.main.traitCollection.userInterfaceStyle == .dark ? .dark : .light
+        case .automatic: return .unspecified
         }
     }
 
     static func apply() {
-        let style = resolvedStyle
+        let style = windowStyle
         for scene in UIApplication.shared.connectedScenes {
             guard let windowScene = scene as? UIWindowScene else { continue }
             for window in windowScene.windows where window.overrideUserInterfaceStyle != style {
                 window.overrideUserInterfaceStyle = style
             }
         }
-    }
-
-    private static var screenObservation: Any?
-
-    /// Re-applies on returning to the app, which covers switching appearance in Control Center
-    /// or Settings, and the automatic sunset change.
-    static func startFollowingSystem() {
-        guard screenObservation == nil else { return }
-        screenObservation = NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in apply() }
     }
 }
 
@@ -432,17 +442,18 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
                 .fill(CalmHomePalette.hero)
                 .frame(width: 34, height: 34)
                 .overlay(
-                    Image(systemName: "water.waves")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(CalmHomePalette.steadyPill)
+                    Image("KelexEmblem")
+                        .resizable()
+                        .scaledToFit()
+                        .padding(3)
                 )
-            Text("xDrip")
+            Text("Kelex")
                 .font(.system(size: 24, weight: .bold, design: .rounded))
                 .foregroundStyle(CalmHomePalette.ink)
 
             Spacer()
 
-            pillButton(systemImage: "sparkles", label: "Ask", action: { openCoach(nil) })
+            pillButton(systemImage: "sparkles", label: "Ask Kelex", action: { openCoach(nil) })
             pillButton(systemImage: snoozeSystemImage, label: Texts_HomeView.snoozeButton, action: actions.showSnooze)
             pillButton(systemImage: isScreenLocked ? "lock.fill" : "lock", label: isScreenLocked ? Texts_HomeView.unlockButton : Texts_HomeView.lockButton, action: actions.toggleScreenLock)
 
@@ -501,10 +512,9 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
                 .animation(.easeInOut(duration: 0.8), value: rangeState(for: reading))
 
             TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: reduceMotion)) { context in
-                CalmWaves(phase: reduceMotion ? 0 : context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 8) / 8)
-                    .stroke(CalmHomePalette.heroLines.opacity(0.55), lineWidth: 1)
+                CalmCrystalField(shimmer: reduceMotion ? 0.35 : context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 7) / 7)
             }
-                .frame(width: 150)
+                .frame(width: 170)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
                 .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
 
@@ -568,11 +578,13 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
         let colors: [Color]
         switch rangeState(for: reading) {
         case .inRange:
-            colors = [Color(red: 0.16, green: 0.29, blue: 0.24), CalmHomePalette.hero]
+            colors = [Color(red: 0.10, green: 0.27, blue: 0.52), CalmHomePalette.hero]
         case .high:
-            colors = [Color(red: 0.45, green: 0.31, blue: 0.12), Color(red: 0.24, green: 0.20, blue: 0.12)]
+            // the yellow sun
+            colors = [Color(red: 0.50, green: 0.36, blue: 0.10), Color(red: 0.16, green: 0.14, blue: 0.20)]
         case .low:
-            colors = [Color(red: 0.52, green: 0.20, blue: 0.17), Color(red: 0.28, green: 0.12, blue: 0.12)]
+            // the red sun
+            colors = [Color(red: 0.55, green: 0.16, blue: 0.18), Color(red: 0.18, green: 0.08, blue: 0.16)]
         }
         return LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
     }
@@ -1424,6 +1436,64 @@ struct CalmReading {
 }
 
 // MARK: - Decoration
+
+/// Kryptonian crystals rising from the bottom edge of the hero card, with a slow band of light
+/// passing across them.
+struct CalmCrystalField: View {
+    /// 0...1, position of the light sweeping across.
+    var shimmer: Double
+
+    private struct Shard {
+        let x: CGFloat, width: CGFloat, height: CGFloat, lean: CGFloat
+    }
+
+    private static let shards: [Shard] = [
+        Shard(x: 0.16, width: 0.16, height: 0.42, lean: -0.05),
+        Shard(x: 0.34, width: 0.20, height: 0.78, lean: 0.02),
+        Shard(x: 0.52, width: 0.17, height: 0.58, lean: 0.06),
+        Shard(x: 0.68, width: 0.22, height: 0.96, lean: -0.03),
+        Shard(x: 0.86, width: 0.18, height: 0.70, lean: 0.05),
+        Shard(x: 1.00, width: 0.16, height: 0.50, lean: -0.04),
+    ]
+
+    var body: some View {
+        Canvas { context, size in
+            let light = CalmHomePalette.heroSecondary
+            for (index, shard) in Self.shards.enumerated() {
+                let w = shard.width * size.width
+                let h = shard.height * size.height
+                let baseX = shard.x * size.width
+                let topX = baseX + shard.lean * size.width
+                let bottom = size.height + 4
+                var path = Path()
+                path.move(to: CGPoint(x: topX, y: bottom - h))
+                path.addLine(to: CGPoint(x: topX + w * 0.5, y: bottom - h + w * 0.7))
+                path.addLine(to: CGPoint(x: baseX + w * 0.42, y: bottom))
+                path.addLine(to: CGPoint(x: baseX - w * 0.42, y: bottom))
+                path.addLine(to: CGPoint(x: topX - w * 0.5, y: bottom - h + w * 0.7))
+                path.closeSubpath()
+
+                // light passes over each crystal in turn
+                let position = Double(index) / Double(Self.shards.count - 1)
+                let distance = abs(position - (shimmer * 1.6 - 0.3))
+                let glow = max(0, 1 - distance * 3.2)
+
+                context.fill(path, with: .linearGradient(
+                    Gradient(colors: [light.opacity(0.20 + 0.25 * glow), light.opacity(0.03)]),
+                    startPoint: CGPoint(x: topX, y: bottom - h),
+                    endPoint: CGPoint(x: baseX, y: bottom)
+                ))
+                context.stroke(path, with: .color(CalmHomePalette.heroLines.opacity(0.55 + 0.35 * glow)), lineWidth: 1)
+                // the centre ridge
+                var ridge = Path()
+                ridge.move(to: CGPoint(x: topX, y: bottom - h))
+                ridge.addLine(to: CGPoint(x: baseX, y: bottom))
+                context.stroke(ridge, with: .color(light.opacity(0.18 + 0.3 * glow)), lineWidth: 0.8)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
 
 /// Stacked wavy lines used as the hero card's texture.
 struct CalmWaves: Shape {

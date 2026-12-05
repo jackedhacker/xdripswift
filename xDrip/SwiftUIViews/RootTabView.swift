@@ -334,6 +334,8 @@ struct RootTabView: View {
     }
 
     @Environment(\.scenePhase) private var scenePhase
+    /// The window's own appearance, before this view forces dark (see CalmAppearance).
+    @Environment(\.colorScheme) private var windowColorScheme
     @StateObject private var stateModel: RootTabStateModel
     @State private var selectedTab = Tab.home
     @State private var bluetoothDetailNavigationRequest = 0
@@ -389,6 +391,7 @@ struct RootTabView: View {
             }
         }
         .colorScheme(.dark)
+        .environment(\.calmWindowColorScheme, windowColorScheme)
         .onAppear {
             if stateModel.incomingBackupRequest != nil {
                 selectedTab = .settings

@@ -100,6 +100,9 @@ struct RootHomeView: View {
     @State private var showsFoodImpact = false
     @State private var calmCoachRequest: CalmCoachRequest?
     @AppStorage(CalmAppearance.defaultsKey) private var calmAppearance = CalmAppearance.automatic.rawValue
+    /// The window's appearance (see CalmAppearance). The root forces dark for the classic layout;
+    /// the calm layout puts this back.
+    @Environment(\.calmWindowColorScheme) private var windowColorScheme
     @State private var calmNutrition: CalmNutritionHistory?
     @AppStorage("calmExcursionDays") private var calmExcursionDays = 7
     @State private var calmLogEditorState: TreatmentEditorState?
@@ -406,7 +409,6 @@ struct RootHomeView: View {
         )
         .onAppear {
             reloadCalmActivity()
-            CalmAppearance.startFollowingSystem()
             CalmAppearance.apply()
             CalmHealthWeight.sync(askingIfNeeded: false)
         }
@@ -445,6 +447,7 @@ struct RootHomeView: View {
             calmWeek = CalmDaySummary.load(coreDataManager: coreDataManager)
         }
         .animation(.easeOut(duration: 0.22), value: sensorHealthIssueManager.visibleIssue?.id)
+        .environment(\.colorScheme, windowColorScheme)
     }
 
     /// Goals look back eight weeks, so they refresh at most every 15 minutes unless edited.

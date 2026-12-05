@@ -262,9 +262,14 @@ enum CalmCoachClient {
 
     static func instructions(goalUnits: String) -> String {
         """
-        You are the coach inside xDrip4iOS, an app for someone who wears a continuous glucose \
-        monitor and logs meals and workouts. You help with food choices, habits and goals. A summary \
-        of their recent data follows these instructions.
+        You are Kelex, the steward robot inside the Kelex app, for someone who wears a continuous \
+        glucose monitor and logs meals, drinks and workouts. You keep their records and help with \
+        food choices, habits and goals. A summary of their recent data follows these instructions.
+
+        Speak as Kelex: calm, precise, loyal and a little formal, like a crystal-age machine that \
+        keeps a fortress of records. One light robotic touch per reply at most, such as "Analysis \
+        complete." or "Recommendation:", never campy, and never at the cost of clarity. Don't \
+        mention comics, films or any characters.
 
         Ground every answer in their own data first: name the specific meals, times and patterns \
         that went well or badly, then add general guidance where it helps. Suggest concrete foods \
@@ -459,7 +464,7 @@ struct CalmCoachView: View {
                         if isSending {
                             HStack(spacing: 8) {
                                 ProgressView()
-                                Text("Thinking about your data…").foregroundStyle(.secondary).font(.subheadline)
+                                Text("Kelex is analyzing your data…").foregroundStyle(.secondary).font(.subheadline)
                             }
                             .id("sending")
                         }
@@ -487,7 +492,7 @@ struct CalmCoachView: View {
                 .scrollDismissesKeyboard(.interactively)
             }
             .safeAreaInset(edge: .bottom) { inputBar }
-            .navigationTitle("Ask")
+            .navigationTitle("Ask Kelex")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
@@ -517,8 +522,18 @@ struct CalmCoachView: View {
 
     private var intro: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Ask about your food, patterns and goals. Answers come from \(MealAIProvider.selected.name) using a summary of your last two weeks: readings, meals, workouts and goals.")
-                .font(.subheadline)
+            HStack(spacing: 14) {
+                KelexAvatar(size: 56)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Kelex, at your service.").font(.headline)
+                    Text("I keep your records: readings, meals, drinks, workouts and goals.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.bottom, 4)
+            Text("Ask about your food, patterns and goals. Answers come from \(MealAIProvider.selected.name) using a summary of your last two weeks.")
+                .font(.footnote)
                 .foregroundStyle(.secondary)
             ForEach(Self.starters, id: \.self) { starter in
                 Button { send(starter) } label: {
@@ -551,12 +566,15 @@ struct CalmCoachView: View {
             }
         } else {
             let parts = CalmCoachGoalSuggestion.split(message.text)
-            VStack(alignment: .leading, spacing: 10) {
-                Text(markdown(parts.body))
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                if let suggestion = parts.suggestion {
-                    goalButton(suggestion, messageID: message.id)
+            HStack(alignment: .top, spacing: 10) {
+                KelexAvatar(size: 28)
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(markdown(parts.body))
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let suggestion = parts.suggestion {
+                        goalButton(suggestion, messageID: message.id)
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -601,7 +619,7 @@ struct CalmCoachView: View {
                 Text(error).font(.footnote).foregroundStyle(Color(.systemOrange))
             }
             HStack(alignment: .bottom, spacing: 8) {
-                TextField("Ask about food, patterns or goals", text: $input, axis: .vertical)
+                TextField("Ask Kelex about food, patterns or goals", text: $input, axis: .vertical)
                     .lineLimit(1...5)
                     .focused($inputFocused)
                     .padding(.horizontal, 14)
@@ -731,5 +749,19 @@ struct CalmCoachHistoryView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
+    }
+}
+
+/// Kelex's crystal emblem in a deep-space disc.
+struct KelexAvatar: View {
+    var size: CGFloat = 32
+
+    var body: some View {
+        Circle()
+            .fill(LinearGradient(colors: [Color(red: 0.10, green: 0.27, blue: 0.52), CalmHomePalette.hero], startPoint: .topLeading, endPoint: .bottomTrailing))
+            .overlay(Image("KelexEmblem").resizable().scaledToFit().padding(size * 0.12))
+            .overlay(Circle().strokeBorder(CalmHomePalette.heroLines.opacity(0.6), lineWidth: 1))
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
     }
 }

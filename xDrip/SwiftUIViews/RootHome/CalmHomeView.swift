@@ -362,6 +362,10 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
     var excursions: CalmExcursionSummary? = nil
     var today = CalmTodayNutrition()
     var nutrition: CalmNutritionHistory? = nil
+    var goals: [CalmGoalProgress] = []
+    var goalValues: [CalmGoalKind: Double] = [:]
+    /// Opens the chat, optionally with a question to ask straight away.
+    var openCoach: (String?) -> Void = { _ in }
     @Binding var excursionDays: Int
     @ViewBuilder let banner: () -> Banner
     @ViewBuilder let therapy: () -> Therapy
@@ -388,6 +392,7 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
                 if let spike { spikeCard(spike).transition(.opacity.combined(with: .move(edge: .top))) }
                 if showsStatistics { statTiles.calmEntrance(4, appeared) }
                 if week.contains(where: { $0.sampleCount > 0 }) { weekStrip.calmEntrance(4, appeared) }
+                CalmGoalsCard(progress: goals, currentValues: goalValues, askCoach: { openCoach($0) }).calmEntrance(4, appeared)
                 if let excursions, excursions.hasEnoughData {
                     excursionCard(excursions, showOnChart: { date in
                         showChartAt(date)
@@ -429,6 +434,7 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
 
             Spacer()
 
+            pillButton(systemImage: "sparkles", label: "Ask", action: { openCoach(nil) })
             pillButton(systemImage: snoozeSystemImage, label: Texts_HomeView.snoozeButton, action: actions.showSnooze)
             pillButton(systemImage: isScreenLocked ? "lock.fill" : "lock", label: isScreenLocked ? Texts_HomeView.unlockButton : Texts_HomeView.lockButton, action: actions.toggleScreenLock)
 

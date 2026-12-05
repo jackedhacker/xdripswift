@@ -92,6 +92,10 @@ struct RootHomeView: View {
     @State private var calmExcursions: CalmExcursionSummary?
     @State private var calmToday = CalmTodayNutrition()
     @State private var calmLastMeal = CalmLastMeal()
+    @State private var calmGoals: [CalmGoalProgress] = []
+    @State private var calmGoalValues: [CalmGoalKind: Double] = [:]
+    @State private var calmGoalsLoadedAt: Date?
+    @State private var calmCoachRequest: CalmCoachRequest?
     @AppStorage(CalmAppearance.defaultsKey) private var calmAppearance = CalmAppearance.automatic.rawValue
     @State private var calmNutrition: CalmNutritionHistory?
     @AppStorage("calmExcursionDays") private var calmExcursionDays = 7
@@ -357,6 +361,9 @@ struct RootHomeView: View {
             excursions: calmExcursions,
             today: calmToday,
             nutrition: calmNutrition,
+            goals: calmGoals,
+            goalValues: calmGoalValues,
+            openCoach: { calmCoachRequest = CalmCoachRequest(question: $0) },
             excursionDays: $calmExcursionDays,
             banner: {
                 if let issue = sensorHealthIssueManager.visibleIssue {
@@ -395,12 +402,19 @@ struct RootHomeView: View {
             reloadCalmActivity()
             CalmAppearance.startFollowingSystem()
             CalmAppearance.apply()
+            CalmHealthWeight.sync(askingIfNeeded: false)
         }
         .onChange(of: calmAppearance) { _ in CalmAppearance.apply() }
         .onChange(of: state.chartRevision) { _ in reloadCalmActivity() }
         .onChange(of: calmExcursionDays) { _ in reloadCalmExcursions() }
         .onReceive(NotificationCenter.default.publisher(for: HealthWorkoutImporter.didImportNotification).receive(on: RunLoop.main)) { _ in
             reloadCalmActivity()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: CalmGoalStore.didChangeNotification).receive(on: RunLoop.main)) { _ in
+            reloadCalmGoals(force: true)
+        }
+        .sheet(item: $calmCoachRequest) { request in
+            CalmCoachView(coreDataManager: coreDataManager, initialQuestion: request.question)
         }
         .sheet(item: $calmLogEditorState) { editorState in
             TreatmentEditorContainerView(
@@ -421,6 +435,19 @@ struct RootHomeView: View {
         .animation(.easeOut(duration: 0.22), value: sensorHealthIssueManager.visibleIssue?.id)
     }
 
+    /// Goals look back eight weeks, so they refresh at most every 15 minutes unless edited.
+    private func reloadCalmGoals(force: Bool) {
+        if !force, let calmGoalsLoadedAt, Date().timeIntervalSince(calmGoalsLoadedAt) < 15 * 60 { return }
+        calmGoalsLoadedAt = Date()
+        let data = CalmGoalData.load(coreDataManager: coreDataManager)
+        calmGoals = CalmGoalStore.goals.map { data.progress(for: $0) }
+        var values: [CalmGoalKind: Double] = [:]
+        for kind in CalmGoalKind.allCases {
+            if let value = data.currentValue(kind) { values[kind] = value }
+        }
+        calmGoalValues = values
+    }
+
     private func reloadCalmExcursions() {
         calmExcursions = CalmExcursionSummary.load(
             coreDataManager: coreDataManager,
@@ -436,6 +463,7 @@ struct RootHomeView: View {
         calmSpike = CalmSpikePrompt.find(coreDataManager: coreDataManager, markers: calmChartMarkers)
         calmToday = CalmTodayNutrition.load(coreDataManager: coreDataManager)
         calmLastMeal = CalmLastMeal.load(coreDataManager: coreDataManager)
+        reloadCalmGoals(force: false)
         calmNutrition = CalmNutritionHistory.load(coreDataManager: coreDataManager)
         reloadCalmExcursions()
         calmWeek = CalmDaySummary.load(coreDataManager: coreDataManager)

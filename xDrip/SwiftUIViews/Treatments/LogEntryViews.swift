@@ -376,6 +376,12 @@ struct LogEntryEditorView: View {
     @State private var caloriesText: String
     @State private var proteinText: String
     @State private var fatText: String
+    @State private var saturatedFatText: String
+    @State private var cholesterolText: String
+    @State private var sodiumText: String
+    @State private var fiberText: String
+    @State private var sugarText: String
+    @State private var mealDetails: String
     /// Opened at a time picked on the chart or a spike card, so a photo's own time doesn't replace it.
     private let startedAtGivenTime: Bool
 
@@ -401,6 +407,12 @@ struct LogEntryEditorView: View {
         _caloriesText = State(initialValue: format(stored?.calories))
         _proteinText = State(initialValue: format(stored?.protein))
         _fatText = State(initialValue: format(stored?.fat))
+        _saturatedFatText = State(initialValue: format(stored?.saturatedFat))
+        _cholesterolText = State(initialValue: format(stored?.cholesterol))
+        _sodiumText = State(initialValue: format(stored?.sodium))
+        _fiberText = State(initialValue: format(stored?.fiber))
+        _sugarText = State(initialValue: format(stored?.sugar))
+        _mealDetails = State(initialValue: stored?.details ?? "")
         _mealPhoto = State(initialValue: entry.flatMap { MealNutritionStore.photo(for: $0.objectID) })
     }
 
@@ -428,7 +440,7 @@ struct LogEntryEditorView: View {
     var body: some View {
         Form {
             if kind == .meal {
-                MealPhotoSection(image: $mealPhoto, estimate: $mealEstimate, hint: trimmedName, onEstimate: applyEstimate)
+                MealPhotoSection(image: $mealPhoto, estimate: $mealEstimate, details: $mealDetails, hint: trimmedName, onEstimate: applyEstimate)
                 mealSection
                 nutritionSection
             } else {
@@ -533,11 +545,22 @@ struct LogEntryEditorView: View {
     /// Calories, protein and fat: filled in by a photo estimate, or typed.
     @ViewBuilder
     private var nutritionSection: some View {
-        if mealPhoto != nil || !caloriesText.isEmpty || !proteinText.isEmpty || !fatText.isEmpty {
-            Section("Nutrition") {
+        if mealPhoto != nil || mealEstimate != nil || ![caloriesText, proteinText, fatText, saturatedFatText, cholesterolText, sodiumText, fiberText, sugarText].allSatisfy(\.isEmpty) {
+            Section {
                 nutritionField("Calories", text: $caloriesText, unit: "kcal")
+                nutritionField("Fiber", text: $fiberText, unit: "g")
+                nutritionField("Sugars", text: $sugarText, unit: "g")
                 nutritionField("Protein", text: $proteinText, unit: "g")
                 nutritionField("Fat", text: $fatText, unit: "g")
+                nutritionField("Saturated fat", text: $saturatedFatText, unit: "g")
+                nutritionField("Cholesterol", text: $cholesterolText, unit: "mg")
+                nutritionField("Sodium", text: $sodiumText, unit: "mg")
+            } header: {
+                Text("Nutrition")
+            } footer: {
+                if let impact = mealEstimate?.glucose_impact {
+                    Text("Likely glucose impact: \(impact)\(mealEstimate.map { $0.glucose_impact_reason.isEmpty ? "" : " (\($0.glucose_impact_reason))" } ?? "").")
+                }
             }
         }
     }
@@ -560,6 +583,11 @@ struct LogEntryEditorView: View {
         caloriesText = String(Int(estimate.calories_kcal.rounded()))
         proteinText = String(Int(estimate.protein_g.rounded()))
         fatText = String(Int(estimate.fat_g.rounded()))
+        saturatedFatText = String(Int(estimate.saturated_fat_g.rounded()))
+        cholesterolText = String(Int(estimate.cholesterol_mg.rounded()))
+        sodiumText = String(Int(estimate.sodium_mg.rounded()))
+        fiberText = String(Int(estimate.fiber_g.rounded()))
+        sugarText = String(Int(estimate.sugar_g.rounded()))
         // a library photo knows when the meal was eaten
         if let captureDate, !isEditing, !startedAtGivenTime,
            captureDate <= Date(), Date().timeIntervalSince(captureDate) < 2 * 24 * 3600,
@@ -574,13 +602,25 @@ struct LogEntryEditorView: View {
         guard kind == .meal else { return }
         let number: (String) -> Double? = { $0.trimmingCharacters(in: .whitespaces).toDouble() }
         let calories = number(caloriesText), protein = number(proteinText), fat = number(fatText)
-        let hasAnything = calories != nil || protein != nil || fat != nil || mealPhoto != nil
+        let saturatedFat = number(saturatedFatText), cholesterol = number(cholesterolText), sodium = number(sodiumText)
+        let fiber = number(fiberText), sugar = number(sugarText)
+        let details = mealDetails.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasAnything = [calories, protein, fat, saturatedFat, cholesterol, sodium, fiber, sugar].contains { $0 != nil }
+            || mealPhoto != nil || !details.isEmpty
         let existing = MealNutritionStore.nutrition(for: savedEntry.objectID)
         guard hasAnything || existing != nil else { return }
         let nutrition = hasAnything ? MealNutrition(
             calories: calories,
             protein: protein,
             fat: fat,
+            saturatedFat: saturatedFat,
+            cholesterol: cholesterol,
+            sodium: sodium,
+            fiber: fiber,
+            sugar: sugar,
+            glucoseImpact: mealEstimate?.glucose_impact ?? existing?.glucoseImpact,
+            glucoseImpactReason: mealEstimate?.glucose_impact_reason ?? existing?.glucoseImpactReason,
+            details: details.isEmpty ? nil : details,
             items: mealEstimate?.items.map { "\($0.food) (\($0.portion))" } ?? existing?.items ?? [],
             confidence: mealEstimate?.confidence ?? existing?.confidence,
             photoFile: existing?.photoFile

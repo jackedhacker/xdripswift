@@ -137,10 +137,18 @@ struct MealEstimate: Codable, Equatable {
     let is_food: Bool
     let name: String
     let items: [Item]
+    let calories_kcal: Double
     let carbs_g: Double
+    let fiber_g: Double
+    let sugar_g: Double
     let protein_g: Double
     let fat_g: Double
-    let calories_kcal: Double
+    let saturated_fat_g: Double
+    let cholesterol_mg: Double
+    let sodium_mg: Double
+    /// How much and how fast this meal is likely to raise glucose: low, medium or high.
+    let glucose_impact: String
+    let glucose_impact_reason: String
     let confidence: String
     let notes: String
 }
@@ -177,16 +185,28 @@ enum MealPhotoAnalyzer {
     changes the estimate a lot but can't be seen, such as sauces, sugar in drinks, or food hidden \
     under other food. Keep notes to one or two short sentences.
 
+    Also estimate fiber, total sugars, saturated fat, cholesterol (mg) and sodium (mg), the way a \
+    nutrition label would. Rate glucose_impact as low, medium or high for how much and how fast the \
+    meal is likely to raise blood glucose, weighing carbs against fiber, protein and fat (which slow \
+    it); glucose_impact_reason is one short phrase, like "white rice and juice, little fiber".
+
+    The person may describe the meal in words. Trust the description over the photo for what a \
+    photo can't show: how much they ate, ingredients, brands, cooking method, sides not pictured. \
+    If there is no photo, estimate from the description alone.
+
     The name is a short title someone would write in a food log, like "Chicken burrito bowl" or \
     "Oatmeal with berries". Confidence is high when the foods and portions are clear, medium when \
-    one of them is uncertain, low when both are. If the photo is not of food or drink, set is_food \
-    to false and every number to 0.
+    one of them is uncertain, low when both are. If what you're given is not food or drink, set \
+    is_food to false and every number to 0.
     """
 
     private static let schema: [String: Any] = [
         "type": "object",
         "additionalProperties": false,
-        "required": ["is_food", "name", "items", "carbs_g", "protein_g", "fat_g", "calories_kcal", "confidence", "notes"],
+        "required": [
+            "is_food", "name", "items", "calories_kcal", "carbs_g", "fiber_g", "sugar_g", "protein_g", "fat_g",
+            "saturated_fat_g", "cholesterol_mg", "sodium_mg", "glucose_impact", "glucose_impact_reason", "confidence", "notes",
+        ],
         "properties": [
             "is_food": ["type": "boolean"],
             "name": ["type": "string"],
@@ -203,10 +223,17 @@ enum MealPhotoAnalyzer {
                     ],
                 ],
             ],
+            "calories_kcal": ["type": "number"],
             "carbs_g": ["type": "number"],
+            "fiber_g": ["type": "number"],
+            "sugar_g": ["type": "number"],
             "protein_g": ["type": "number"],
             "fat_g": ["type": "number"],
-            "calories_kcal": ["type": "number"],
+            "saturated_fat_g": ["type": "number"],
+            "cholesterol_mg": ["type": "number"],
+            "sodium_mg": ["type": "number"],
+            "glucose_impact": ["type": "string", "enum": ["low", "medium", "high"]],
+            "glucose_impact_reason": ["type": "string"],
             "confidence": ["type": "string", "enum": ["low", "medium", "high"]],
             "notes": ["type": "string"],
         ],
@@ -218,12 +245,14 @@ enum MealPhotoAnalyzer {
         set { UserDefaults.standard.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "openAIMealModel") }
     }
 
-    static func analyze(jpeg: Data, hint: String?) async throws -> MealEstimate {
+    /// Estimates a meal from a photo, a description, or both (at least one is needed).
+    static func analyze(jpeg: Data?, hint: String?, details: String?) async throws -> MealEstimate {
         let provider = MealAIProvider.selected
         guard let key = AIKeyStore.value(provider) else { throw MealPhotoError.noKey }
 
-        var text = "Estimate this meal."
+        var text = jpeg == nil ? "Estimate this meal. There is no photo." : "Estimate this meal."
         if let hint, !hint.isEmpty { text += " The person called it \"\(hint)\"." }
+        if let details, !details.isEmpty { text += "\n\nTheir description: \(details)" }
 
         switch provider {
         case .anthropic: return try await analyzeWithClaude(jpeg: jpeg, text: text, key: key)
@@ -231,7 +260,12 @@ enum MealPhotoAnalyzer {
         }
     }
 
-    private static func analyzeWithClaude(jpeg: Data, text: String, key: String) async throws -> MealEstimate {
+    private static func analyzeWithClaude(jpeg: Data?, text: String, key: String) async throws -> MealEstimate {
+        var content: [[String: Any]] = []
+        if let jpeg {
+            content.append(["type": "image", "source": ["type": "base64", "media_type": "image/jpeg", "data": jpeg.base64EncodedString()]])
+        }
+        content.append(["type": "text", "text": text])
         let body: [String: Any] = [
             "model": model,
             "max_tokens": 16000,
@@ -242,13 +276,7 @@ enum MealPhotoAnalyzer {
             ],
             // if Claude declines the photo, let the API retry it on its recommended fallback model
             "fallbacks": "default",
-            "messages": [[
-                "role": "user",
-                "content": [
-                    ["type": "image", "source": ["type": "base64", "media_type": "image/jpeg", "data": jpeg.base64EncodedString()]],
-                    ["type": "text", "text": text],
-                ],
-            ]],
+            "messages": [["role": "user", "content": content]],
         ]
 
         var request = URLRequest(url: endpoint, timeoutInterval: 120)
@@ -294,16 +322,17 @@ enum MealPhotoAnalyzer {
 
     private static let openAIEndpoint = URL(string: "https://api.openai.com/v1/chat/completions")!
 
-    private static func analyzeWithOpenAI(jpeg: Data, text: String, key: String) async throws -> MealEstimate {
+    private static func analyzeWithOpenAI(jpeg: Data?, text: String, key: String) async throws -> MealEstimate {
+        var content: [[String: Any]] = [["type": "text", "text": text]]
+        if let jpeg {
+            content.append(["type": "image_url", "image_url": ["url": "data:image/jpeg;base64," + jpeg.base64EncodedString(), "detail": "high"]])
+        }
         let body: [String: Any] = [
             "model": openAIModel,
             "max_completion_tokens": 16000,
             "messages": [
                 ["role": "system", "content": systemPrompt],
-                ["role": "user", "content": [
-                    ["type": "text", "text": text],
-                    ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64," + jpeg.base64EncodedString(), "detail": "high"]],
-                ]],
+                ["role": "user", "content": content],
             ],
             "response_format": [
                 "type": "json_schema",
@@ -385,6 +414,15 @@ struct MealNutrition: Codable, Equatable {
     var calories: Double?
     var protein: Double?
     var fat: Double?
+    var saturatedFat: Double?
+    var cholesterol: Double?
+    var sodium: Double?
+    var fiber: Double?
+    var sugar: Double?
+    var glucoseImpact: String?
+    var glucoseImpactReason: String?
+    /// What the person wrote about the meal for the estimate.
+    var details: String?
     var items: [String] = []
     var confidence: String?
     var photoFile: String?
@@ -631,7 +669,9 @@ struct AIKeyLinkConfirmView: View {
 struct MealPhotoSection: View {
     @Binding var image: UIImage?
     @Binding var estimate: MealEstimate?
-    /// Meal name typed so far, passed to Claude as a hint.
+    /// What the person wrote about the meal, sent along with the photo.
+    @Binding var details: String
+    /// Meal name typed so far, passed along as a hint.
     let hint: String
     /// Called with the estimate, and the photo's capture time when it came from the library.
     let onEstimate: (MealEstimate, Date?) -> Void
@@ -643,16 +683,30 @@ struct MealPhotoSection: View {
     @State private var libraryItem: PhotosPickerItem?
     @State private var pendingJPEG: Data?
     @State private var pendingCaptureDate: Date?
+    /// Description the current estimate was made with, to offer re-estimating after edits.
+    @State private var estimatedDetails: String?
+
+    private var trimmedDetails: String { details.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var canEstimate: Bool { (pendingJPEG != nil || image != nil || !trimmedDetails.isEmpty) && !isAnalyzing }
+    private var detailsChangedSinceEstimate: Bool { estimate != nil && estimatedDetails != trimmedDetails }
+
+    private var estimateButtonTitle: String {
+        if errorText != nil { return "Try again" }
+        if estimate != nil { return "Update estimate" }
+        return image == nil ? "Estimate from description" : "Estimate"
+    }
 
     var body: some View {
         Section {
-            if let image {
+            if image != nil || isAnalyzing || estimate != nil || errorText != nil {
                 HStack(alignment: .top, spacing: 12) {
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: 76, height: 76)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    if let image {
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: 76, height: 76)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
                     VStack(alignment: .leading, spacing: 4) {
                         if isAnalyzing {
                             HStack(spacing: 8) {
@@ -663,15 +717,16 @@ struct MealPhotoSection: View {
                             estimateSummary(estimate)
                         } else if let errorText {
                             Text(errorText).font(.subheadline).foregroundStyle(Color(.systemOrange))
-                            if pendingJPEG != nil {
-                                Button("Try again") { analyzePending() }.font(.subheadline.weight(.semibold))
-                            }
                         }
                     }
                     Spacer(minLength: 0)
                 }
                 .padding(.vertical, 4)
             }
+
+            TextField("Describe it (optional): ate half, dressing on the side, oat milk…", text: $details, axis: .vertical)
+                .lineLimit(1...4)
+                .textInputAutocapitalization(.sentences)
 
             HStack(spacing: 10) {
                 if UIImagePickerController.isSourceTypeAvailable(.camera) {
@@ -690,11 +745,18 @@ struct MealPhotoSection: View {
             .disabled(isAnalyzing)
             .listRowBackground(Color.clear)
             .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+
+            // estimate from words alone, or again after changing the description
+            if canEstimate && (estimate == nil || detailsChangedSinceEstimate) {
+                Button(action: analyzePending) {
+                    Label(estimateButtonTitle, systemImage: "sparkles")
+                }
+            }
         } footer: {
             if let estimate {
-                Text("Estimated by \(MealAIProvider.selected.name) from the photo (\(estimate.confidence) confidence). Check the carbs before saving.\(estimate.notes.isEmpty ? "" : " " + estimate.notes)")
+                Text("Estimated by \(MealAIProvider.selected.name) (\(estimate.confidence) confidence). Check the carbs before saving.\(estimate.notes.isEmpty ? "" : " " + estimate.notes)")
             } else if image == nil {
-                Text("Snap your meal and \(MealAIProvider.selected.name) will estimate its carbs and calories.")
+                Text("Snap your meal or describe it, and \(MealAIProvider.selected.name) will estimate carbs, calories and the rest.")
             }
         }
         .fullScreenCover(isPresented: $showsCamera) {
@@ -720,9 +782,14 @@ struct MealPhotoSection: View {
             Text(estimate.name).font(.headline)
             Text("\(Int(estimate.carbs_g.rounded())) g carbs · \(Int(estimate.calories_kcal.rounded())) kcal")
                 .font(.subheadline.weight(.semibold))
-            Text("\(Int(estimate.protein_g.rounded())) g protein · \(Int(estimate.fat_g.rounded())) g fat")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(estimate.glucose_impact == "high" ? Color(.systemRed) : (estimate.glucose_impact == "medium" ? Color(.systemOrange) : Color(.systemGreen)))
+                    .frame(width: 7, height: 7)
+                Text("\(estimate.glucose_impact.capitalized) glucose impact\(estimate.glucose_impact_reason.isEmpty ? "" : ": " + estimate.glucose_impact_reason)")
+                    .font(.caption)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if !estimate.items.isEmpty {
                 Text(estimate.items.map { "\($0.food) (\($0.portion))" }.joined(separator: ", "))
                     .font(.caption)
@@ -742,7 +809,11 @@ struct MealPhotoSection: View {
     }
 
     private func analyzePending() {
-        guard let jpeg = pendingJPEG else { return }
+        // a photo kept from an earlier save can be re-estimated too
+        if pendingJPEG == nil, let image { pendingJPEG = MealPhotoAnalyzer.preparedJPEG(from: image) }
+        let jpeg = pendingJPEG
+        let details = trimmedDetails
+        guard jpeg != nil || !details.isEmpty else { return }
         guard AIKeyStore.isSet(MealAIProvider.selected) else {
             errorText = MealPhotoError.noKey.errorDescription
             showsKeySheet = true
@@ -753,10 +824,11 @@ struct MealPhotoSection: View {
         let hint = hint
         Task {
             do {
-                let result = try await MealPhotoAnalyzer.analyze(jpeg: jpeg, hint: hint)
+                let result = try await MealPhotoAnalyzer.analyze(jpeg: jpeg, hint: hint, details: details)
                 await MainActor.run {
                     isAnalyzing = false
                     estimate = result
+                    estimatedDetails = details
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
                     onEstimate(result, pendingCaptureDate)
                 }

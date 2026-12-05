@@ -16,6 +16,7 @@ import SwiftUI
 @main @MainActor struct XdripApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var stateModel: RootTabStateModel
+    @State private var incomingClaudeKey: ClaudeKeyLink?
 
     private let applicationCoordinator: RootApplicationCoordinator
     private let tabTitles: RootTabTitles
@@ -53,7 +54,17 @@ import SwiftUI
                 )
             }
             .background(ConstantsAppColors.background)
-            .onOpenURL(perform: stateModel.receiveIncomingBackup)
+            .onOpenURL { url in
+                // fork: xdripswift://claude-key?key=… offers to save a Claude API key (after confirming)
+                if let key = ClaudeAPIKey.key(fromLink: url) {
+                    incomingClaudeKey = ClaudeKeyLink(key: key)
+                } else {
+                    stateModel.receiveIncomingBackup(url)
+                }
+            }
+            .sheet(item: $incomingClaudeKey) { link in
+                ClaudeKeyLinkConfirmView(key: link.key)
+            }
         }
     }
 }

@@ -331,27 +331,80 @@ struct MealCameraPicker: UIViewControllerRepresentable {
 
 // MARK: - API key sheet
 
+extension ClaudeAPIKey {
+    /// Where keys are created in the Anthropic Console.
+    static let consoleKeysURL = URL(string: "https://console.anthropic.com/settings/keys")!
+
+    /// Rough shape check so a stray clipboard or link value isn't saved as a key.
+    static func looksValid(_ key: String) -> Bool {
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.hasPrefix("sk-ant-") && trimmed.count > 20 && !trimmed.contains(" ")
+    }
+
+    /// "sk-ant-…a1b2", for confirming a key without showing it.
+    static func masked(_ key: String) -> String {
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        return "sk-ant-…" + trimmed.suffix(4)
+    }
+
+    /// A key carried by `xdripswift://claude-key?key=sk-ant-…`, if this is such a link.
+    static func key(fromLink url: URL) -> String? {
+        guard url.scheme?.lowercased() == "xdripswift", url.host?.lowercased() == "claude-key",
+              let value = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "key" })?.value,
+              looksValid(value) else { return nil }
+        return value.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
 struct ClaudeAPIKeySheet: View {
     var onSaved: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
     @State private var key = ""
+
+    private var canSave: Bool { ClaudeAPIKey.looksValid(key) }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    SecureField("sk-ant-…", text: $key)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
+                    Button {
+                        openURL(ClaudeAPIKey.consoleKeysURL)
+                    } label: {
+                        Label("Get a key from Anthropic", systemImage: "arrow.up.right.square")
+                    }
                 } footer: {
-                    Text("Meal photos are sent to Anthropic's Claude to estimate carbs and calories, billed to your own Anthropic account. Create a key at console.anthropic.com. It is stored only in this phone's Keychain.")
+                    Text("Opens the Anthropic Console. Sign in, choose Create Key, copy it, then come back here and tap Paste.")
                 }
+
+                Section {
+                    HStack {
+                        SecureField("sk-ant-…", text: $key)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        PasteButton(payloadType: String.self) { strings in
+                            if let pasted = strings.first { key = pasted.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        }
+                        .labelStyle(.titleOnly)
+                        .buttonBorderShape(.capsule)
+                    }
+                    if !key.isEmpty {
+                        Text(canSave ? "Key \(ClaudeAPIKey.masked(key)) ready to save" : "That doesn't look like an Anthropic API key (they start with sk-ant-).")
+                            .font(.footnote)
+                            .foregroundStyle(canSave ? Color.secondary : Color(.systemOrange))
+                    }
+                } footer: {
+                    Text("Meal photos are sent to Anthropic's Claude to estimate carbs and calories, billed to your own Anthropic account. The key is stored only in this phone's Keychain.")
+                }
+
                 if ClaudeAPIKey.isSet {
                     Section {
                         Button("Remove saved key", role: .destructive) {
                             ClaudeAPIKey.save("")
                             dismiss()
                         }
+                    } footer: {
+                        Text("A key is saved: \(ClaudeAPIKey.value.map(ClaudeAPIKey.masked) ?? "").")
                     }
                 }
             }
@@ -365,12 +418,68 @@ struct ClaudeAPIKeySheet: View {
                         dismiss()
                         onSaved()
                     }
-                    .disabled(key.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .disabled(!canSave)
                 }
             }
         }
         .colorScheme(.dark)
     }
+}
+
+/// Shown when an `xdripswift://claude-key?key=…` link is opened. Any web page or message could
+/// open such a link, so the key is only saved after the person confirms it here.
+struct ClaudeKeyLinkConfirmView: View {
+    let key: String
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 18) {
+                Image(systemName: "key.fill")
+                    .font(.system(size: 40))
+                    .foregroundStyle(ConstantsGlucoseChart.carbsTreatmentColor)
+                    .padding(.top, 24)
+                Text("Use this Claude API key?")
+                    .font(.title3.weight(.semibold))
+                Text(ClaudeAPIKey.masked(key))
+                    .font(.system(.body, design: .monospaced))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.08)))
+                Text(ClaudeAPIKey.isSet
+                     ? "It replaces the key already saved. Only save it if you opened this link yourself."
+                     : "xDrip will use it to estimate meals from photos. Only save it if you opened this link yourself.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 24)
+                Spacer()
+                Button {
+                    ClaudeAPIKey.save(key)
+                    UINotificationFeedbackGenerator().notificationOccurred(.success)
+                    dismiss()
+                } label: {
+                    Text("Save key").fontWeight(.semibold).frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .padding(.horizontal, 24)
+                Button("Not now") { dismiss() }
+                    .padding(.bottom, 16)
+            }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+            }
+        }
+        .presentationDetents([.medium])
+        .colorScheme(.dark)
+    }
+}
+
+/// Identifiable wrapper so the confirmation can be presented with `.sheet(item:)`.
+struct ClaudeKeyLink: Identifiable {
+    let key: String
+    var id: String { key }
 }
 
 // MARK: - Meal form section

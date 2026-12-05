@@ -421,6 +421,10 @@ struct RootHomeView: View {
         .onReceive(NotificationCenter.default.publisher(for: CalmGoalStore.didChangeNotification).receive(on: RunLoop.main)) { _ in
             reloadCalmGoals(force: true)
         }
+        .onReceive(NotificationCenter.default.publisher(for: CalmCoachStore.didLogNotification).receive(on: RunLoop.main)) { _ in
+            reloadCalmActivity()
+            reloadCalmGoals(force: true)
+        }
         .sheet(isPresented: $showsFoodImpact) {
             CalmFoodImpactView(report: calmFoodImpact, coreDataManager: coreDataManager) { question in
                 calmCoachRequest = CalmCoachRequest(question: question)

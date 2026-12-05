@@ -502,33 +502,62 @@ enum MealNutritionStore {
 // MARK: - Camera
 
 /// The system camera, for taking a photo of a meal.
-struct MealCameraPicker: UIViewControllerRepresentable {
-    let onPick: (UIImage) -> Void
-    @Environment(\.dismiss) private var dismiss
+/// Opens the camera straight from UIKit, on top of whatever is showing. Presenting it from a
+/// SwiftUI form row could tear the form down, and full-size photos (up to 48 MP) could run the
+/// app out of memory, so the picture is shrunk as soon as it's taken.
+final class MealCameraPresenter: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+    private static var current: MealCameraPresenter?
+    private let onPick: (UIImage) -> Void
 
-    func makeUIViewController(context: Context) -> UIImagePickerController {
-        let picker = UIImagePickerController()
-        picker.sourceType = .camera
-        picker.delegate = context.coordinator
-        return picker
+    private init(onPick: @escaping (UIImage) -> Void) {
+        self.onPick = onPick
     }
 
-    func updateUIViewController(_ uiViewController: UIImagePickerController, context: Context) {}
+    static var isAvailable: Bool { UIImagePickerController.isSourceTypeAvailable(.camera) }
 
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    static func present(onPick: @escaping (UIImage) -> Void) {
+        guard isAvailable, let top = topViewController() else { return }
+        let presenter = MealCameraPresenter(onPick: onPick)
+        current = presenter
+        let picker = UIImagePickerController()
+        picker.sourceType = .camera
+        picker.delegate = presenter
+        picker.modalPresentationStyle = .fullScreen
+        top.present(picker, animated: true)
+    }
 
-    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
-        let parent: MealCameraPicker
-        init(_ parent: MealCameraPicker) { self.parent = parent }
+    private static func topViewController() -> UIViewController? {
+        let window = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first(where: \.isKeyWindow)
+        var top = window?.rootViewController
+        while let presented = top?.presentedViewController, !presented.isBeingDismissed { top = presented }
+        return top
+    }
 
-        func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
-            if let image = info[.originalImage] as? UIImage { parent.onPick(image) }
-            parent.dismiss()
+    func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+        let image = (info[.originalImage] as? UIImage).map { $0.calmDownscaled(maxDimension: 2048) }
+        picker.dismiss(animated: true) {
+            if let image { self.onPick(image) }
+            Self.current = nil
         }
+    }
 
-        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
-            parent.dismiss()
-        }
+    func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+        picker.dismiss(animated: true) { Self.current = nil }
+    }
+}
+
+extension UIImage {
+    /// A copy no larger than `maxDimension` on its long side, upright, at scale 1.
+    func calmDownscaled(maxDimension: CGFloat) -> UIImage {
+        let longest = max(size.width, size.height)
+        let factor = longest > maxDimension ? maxDimension / longest : 1
+        let target = CGSize(width: (size.width * factor).rounded(), height: (size.height * factor).rounded())
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: target, format: format).image { _ in draw(in: CGRect(origin: .zero, size: target)) }
     }
 }
 
@@ -707,13 +736,13 @@ struct AIKeyLinkConfirmView: View {
         SFSpeechRecognizer.requestAuthorization { status in
             Task { @MainActor in
                 guard status == .authorized else {
-                    self.errorText = "Allow Speech Recognition for xDrip in Settings to describe meals by voice."
+                    self.errorText = "Allow Speech Recognition for Kelex in Settings to describe meals by voice."
                     return
                 }
                 let handle: (Bool) -> Void = { granted in
                     Task { @MainActor in
                         guard granted else {
-                            self.errorText = "Allow the microphone for xDrip in Settings to describe meals by voice."
+                            self.errorText = "Allow the microphone for Kelex in Settings to describe meals by voice."
                             return
                         }
                         self.begin(text: text)
@@ -827,7 +856,6 @@ struct MealPhotoSection: View {
 
     @State private var isAnalyzing = false
     @State private var errorText: String?
-    @State private var showsCamera = false
     @State private var showsKeySheet = false
     @State private var libraryItem: PhotosPickerItem?
     @State private var pendingJPEG: Data?
@@ -904,8 +932,8 @@ struct MealPhotoSection: View {
             }
 
             HStack(spacing: 10) {
-                if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                    Button { showsCamera = true } label: {
+                if MealCameraPresenter.isAvailable {
+                    Button { MealCameraPresenter.present { picked in use(picked, captureDate: nil) } } label: {
                         Label(image == nil ? "Take photo" : "Retake", systemImage: "camera.fill")
                             .frame(maxWidth: .infinity)
                     }
@@ -934,10 +962,6 @@ struct MealPhotoSection: View {
                 Text("Snap it or describe it, and \(MealAIProvider.selected.name) will estimate carbs, calories, protein and the rest.")
             }
         }
-        .fullScreenCover(isPresented: $showsCamera) {
-            MealCameraPicker { picked in use(picked, captureDate: nil) }
-                .ignoresSafeArea()
-        }
         .fullScreenCover(isPresented: $showsFullPhoto) {
             if let image { MealPhotoViewer(image: image) }
         }
@@ -948,7 +972,7 @@ struct MealPhotoSection: View {
         .onChange(of: libraryItem) { item in
             guard let item else { return }
             Task {
-                if let data = try? await item.loadTransferable(type: Data.self), let picked = UIImage(data: data) {
+                if let data = try? await item.loadTransferable(type: Data.self), let picked = UIImage(data: data)?.calmDownscaled(maxDimension: 2048) {
                     await MainActor.run { use(picked, captureDate: MealPhotoAnalyzer.captureDate(of: data)) }
                 }
                 await MainActor.run { libraryItem = nil }

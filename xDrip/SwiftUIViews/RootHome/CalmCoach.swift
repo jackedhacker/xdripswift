@@ -10,7 +10,9 @@
 //  - replies are asked to be short, and long conversations are nudged to start fresh.
 //
 
+import AVFoundation
 import PhotosUI
+import Speech
 import SwiftUI
 
 // MARK: - Data summary
@@ -163,6 +165,8 @@ struct CalmCoachMessage: Codable, Identifiable, Equatable {
     var date = Date()
     /// A photo sent with the question, stored beside the conversations.
     var imageFile: String? = nil
+    /// Set once a suggested entry from this reply has been logged.
+    var logged: Bool? = nil
 
     var image: UIImage? { imageFile.flatMap(CalmCoachStore.image(named:)) }
     /// The JPEG as sent, read back for each turn so the transcript stays identical.
@@ -186,6 +190,9 @@ struct CalmCoachConversation: Codable, Identifiable, Equatable {
 }
 
 enum CalmCoachStore {
+    /// Posted after something is logged from the chat, so the home screen refreshes.
+    static let didLogNotification = Notification.Name("CalmCoachDidLog")
+
     private static var url: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Coach", isDirectory: true)
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
@@ -320,6 +327,15 @@ enum CalmCoachClient {
         When a specific, measurable goal would clearly help, you may end the reply with one line \
         exactly like `GOAL: kind target`, with kind and units from this list: \(goalUnits). \
         Example: `GOAL: fiber 28`. At most one per reply, and only if they don't already have that goal.
+
+        You can log things for them. When they tell you they ate, drank or did a workout, or ask you \
+        to log something (including what's in a photo they sent), end the reply with one line exactly \
+        like `LOG: {"kind":"meal","name":"Chicken burrito bowl","carbs_g":55,"calories_kcal":650,"protein_g":35,"fat_g":22,"fiber_g":9,"minutes_ago":20}`. \
+        kind is meal, drink or workout; for a workout use "minutes" for how long it lasted and leave \
+        out the nutrition. Estimate the numbers as you would for a food log, rounding carbs to 5 g, \
+        and use minutes_ago for when it happened (0 if now). The app shows a button to confirm, so \
+        say you've prepared it, never that it is already logged. One LOG line per reply at most; if \
+        they mention several items eaten together, log them as one meal.
         """
     }
 
@@ -453,20 +469,86 @@ struct CalmCoachGoalSuggestion: Equatable {
     /// Display units.
     let target: Double
 
-    /// The reply without the GOAL line, and the suggestion if there was one.
-    static func split(_ text: String) -> (body: String, suggestion: CalmCoachGoalSuggestion?) {
-        var lines = text.components(separatedBy: "\n")
-        while let last = lines.last, last.trimmingCharacters(in: .whitespaces).isEmpty { lines.removeLast() }
-        guard let last = lines.last else { return (text, nil) }
-        let cleaned = last.replacingOccurrences(of: "`", with: "").trimmingCharacters(in: .whitespaces)
-        guard cleaned.uppercased().hasPrefix("GOAL:") else { return (text, nil) }
-        lines.removeLast()
-        let parts = cleaned.dropFirst(5).split(separator: " ").map(String.init)
-        let body = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard parts.count >= 2, let kind = CalmGoalKind(rawValue: parts[0]), let target = parts[1].replacingOccurrences(of: ",", with: ".").toDouble() else {
-            return (body, nil)
+    init?(_ line: String) {
+        let parts = line.dropFirst(5).split(separator: " ").map(String.init)
+        guard parts.count >= 2, let kind = CalmGoalKind(rawValue: parts[0]),
+              let target = parts[1].replacingOccurrences(of: ",", with: ".").toDouble() else { return nil }
+        self.kind = kind
+        self.target = target
+    }
+}
+
+/// Something to log, from a trailing `LOG: {json}` line.
+struct CalmCoachLogSuggestion: Decodable, Equatable {
+    let kind: String
+    let name: String
+    var carbs_g: Double?
+    var calories_kcal: Double?
+    var protein_g: Double?
+    var fat_g: Double?
+    var fiber_g: Double?
+    /// Workouts: how long.
+    var minutes: Double?
+    /// How long before the message it happened.
+    var minutes_ago: Double?
+
+    var logKind: LogEntryKind {
+        switch kind.lowercased() {
+        case "drink": return .drink
+        case "workout", "exercise": return .workout
+        default: return .meal
         }
-        return (body, CalmCoachGoalSuggestion(kind: kind, target: target))
+    }
+
+    init?(_ line: String) {
+        guard let start = line.firstIndex(of: "{"), let end = line.lastIndex(of: "}"),
+              let decoded = try? JSONDecoder().decode(CalmCoachLogSuggestion.self, from: Data(line[start...end].utf8)),
+              !decoded.name.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        self = decoded
+    }
+
+    var summary: String {
+        var parts: [String] = []
+        if logKind == .workout {
+            parts.append("\(Int((minutes ?? 30).rounded())) min")
+        } else {
+            if let carbs_g { parts.append("\(Int(carbs_g.rounded())) g carbs") }
+            if let calories_kcal { parts.append("\(Int(calories_kcal.rounded())) kcal") }
+            if let protein_g { parts.append("\(Int(protein_g.rounded())) g protein") }
+        }
+        let ago = minutes_ago ?? 0
+        parts.append(ago < 5 ? "now" : "\(TimeInterval(ago * 60).calmDurationText) ago")
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// A reply split into what to show and the actions at its end.
+struct CalmCoachReply {
+    let body: String
+    let goal: CalmCoachGoalSuggestion?
+    let log: CalmCoachLogSuggestion?
+
+    init(_ text: String) {
+        var lines = text.components(separatedBy: "\n")
+        var goal: CalmCoachGoalSuggestion?
+        var log: CalmCoachLogSuggestion?
+        while let last = lines.last {
+            let cleaned = last.replacingOccurrences(of: "`", with: "").trimmingCharacters(in: .whitespaces)
+            if cleaned.isEmpty {
+                lines.removeLast()
+            } else if cleaned.uppercased().hasPrefix("GOAL:") {
+                goal = goal ?? CalmCoachGoalSuggestion(cleaned)
+                lines.removeLast()
+            } else if cleaned.uppercased().hasPrefix("LOG:") {
+                log = log ?? CalmCoachLogSuggestion(cleaned)
+                lines.removeLast()
+            } else {
+                break
+            }
+        }
+        self.body = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        self.goal = goal
+        self.log = log
     }
 }
 
@@ -485,7 +567,6 @@ struct CalmCoachView: View {
     @State private var conversation: CalmCoachConversation?
     @State private var input = ""
     @State private var attachment: UIImage?
-    @State private var showsCamera = false
     @State private var showsLibrary = false
     @State private var libraryItem: PhotosPickerItem?
     @State private var viewedImage: CalmViewedImage?
@@ -497,6 +578,8 @@ struct CalmCoachView: View {
     @State private var goalData: CalmGoalData?
     @State private var goals: [CalmGoalProgress] = []
     @StateObject private var dictation = MealDictation()
+    @StateObject private var voice = KelexVoice()
+    @State private var isVoiceMode = false
     @FocusState private var inputFocused: Bool
 
     private static let photoStarters = [
@@ -509,6 +592,7 @@ struct CalmCoachView: View {
         "Which of my meals spike me the most?",
         "Why do I go high when I do?",
         "Suggest a goal for this week",
+        "Log my lunch: chicken salad and an iced latte",
     ]
 
     var body: some View {
@@ -552,7 +636,13 @@ struct CalmCoachView: View {
                 }
                 .scrollDismissesKeyboard(.interactively)
             }
-            .safeAreaInset(edge: .bottom) { inputBar }
+            .safeAreaInset(edge: .bottom) {
+                if isVoiceMode {
+                    KelexVoicePanel(voice: voice, end: endVoice)
+                } else {
+                    inputBar
+                }
+            }
             .navigationTitle("Ask Kelex")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -573,15 +663,11 @@ struct CalmCoachView: View {
             .sheet(isPresented: $showsKeySheet) {
                 MealAISettingsSheet(onSaved: { Task { await requestReply() } })
             }
-            .fullScreenCover(isPresented: $showsCamera) {
-                MealCameraPicker { picked in attachment = picked }
-                    .ignoresSafeArea()
-            }
             .photosPicker(isPresented: $showsLibrary, selection: $libraryItem, matching: .images)
             .onChange(of: libraryItem) { item in
                 guard let item else { return }
                 Task {
-                    if let data = try? await item.loadTransferable(type: Data.self), let picked = UIImage(data: data) {
+                    if let data = try? await item.loadTransferable(type: Data.self), let picked = UIImage(data: data)?.calmDownscaled(maxDimension: 2048) {
                         await MainActor.run { attachment = picked }
                     }
                     await MainActor.run { libraryItem = nil }
@@ -594,6 +680,7 @@ struct CalmCoachView: View {
         .onAppear(perform: start)
         .onDisappear {
             dictation.stop()
+            voice.end()
             if let conversation { CalmCoachStore.save(conversation) }
         }
     }
@@ -629,7 +716,7 @@ struct CalmCoachView: View {
                 Button {
                     // the question goes in the box; the camera (or library) opens for the photo
                     input = starter.components(separatedBy: ": ").last ?? ""
-                    if UIImagePickerController.isSourceTypeAvailable(.camera) { showsCamera = true } else { showsLibrary = true }
+                    if MealCameraPresenter.isAvailable { MealCameraPresenter.present { attachment = $0 } } else { showsLibrary = true }
                 } label: {
                     HStack {
                         Image(systemName: "camera").foregroundStyle(CalmHomePalette.line)
@@ -672,20 +759,86 @@ struct CalmCoachView: View {
                 }
             }
         } else {
-            let parts = CalmCoachGoalSuggestion.split(message.text)
+            let parts = CalmCoachReply(message.text)
             HStack(alignment: .top, spacing: 10) {
                 KelexAvatar(size: 28)
                 VStack(alignment: .leading, spacing: 10) {
                     Text(markdown(parts.body))
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
-                    if let suggestion = parts.suggestion {
+                    if let item = parts.log {
+                        logButton(item, message: message)
+                    }
+                    if let suggestion = parts.goal {
                         goalButton(suggestion, messageID: message.id)
                     }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    private func logButton(_ item: CalmCoachLogSuggestion, message: CalmCoachMessage) -> some View {
+        let logged = message.logged == true
+        return Button {
+            log(item, from: message)
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: logged ? "checkmark.circle.fill" : item.logKind.systemImage)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(logged ? "Logged: \(item.name)" : "Log \(item.logKind.title.lowercased()): \(item.name)")
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    Text(item.summary).font(.footnote)
+                }
+                Spacer()
+                if !logged { Text("Log it").font(.subheadline.weight(.semibold)) }
+            }
+            .foregroundStyle(logged ? CalmHomePalette.line : Color.white)
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(logged ? CalmHomePalette.sageTile : CalmHomePalette.hero))
+        }
+        .buttonStyle(.plain)
+        .disabled(logged)
+    }
+
+    /// Saves the suggested entry like the log form would, with the photo from the question before
+    /// it, if any.
+    private func log(_ item: CalmCoachLogSuggestion, from message: CalmCoachMessage) {
+        guard let index = conversation?.messages.firstIndex(where: { $0.id == message.id }) else { return }
+        let kind = item.logKind
+        let date = min(Date(), message.date.addingTimeInterval(-(item.minutes_ago ?? 0) * 60))
+        let value = kind == .workout ? max(1, min(item.minutes ?? 30, 24 * 60)) : max(0, item.carbs_g ?? 0)
+        let entry = TreatmentEntry(
+            date: date,
+            value: value,
+            treatmentType: kind.treatmentType,
+            nightscoutEventType: nil,
+            enteredBy: ConstantsHomeView.applicationName,
+            notes: item.name,
+            nsManagedObjectContext: coreDataManager.mainManagedObjectContext
+        )
+        guard coreDataManager.saveChanges() else {
+            errorText = "Couldn't save that entry. Try again."
+            return
+        }
+        if kind.isFood {
+            var nutrition = MealNutrition()
+            nutrition.calories = item.calories_kcal
+            nutrition.protein = item.protein_g
+            nutrition.fat = item.fat_g
+            nutrition.fiber = item.fiber_g
+            nutrition.isDrink = kind == .drink ? true : nil
+            nutrition.details = "Logged with Kelex"
+            let photo = index > 0 ? conversation?.messages[index - 1].imageData : nil
+            MealNutritionStore.save(nutrition, photo: photo, for: entry.objectID)
+        }
+        conversation?.messages[index].logged = true
+        if let conversation { CalmCoachStore.save(conversation) }
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        LogEntryEditorView.requestNightscoutSync()
+        NotificationCenter.default.post(name: CalmCoachStore.didLogNotification, object: nil)
     }
 
     private func goalButton(_ suggestion: CalmCoachGoalSuggestion, messageID: UUID) -> some View {
@@ -743,8 +896,8 @@ struct CalmCoachView: View {
             }
             HStack(alignment: .bottom, spacing: 8) {
                 Menu {
-                    if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                        Button { showsCamera = true } label: { Label("Take photo", systemImage: "camera") }
+                    if MealCameraPresenter.isAvailable {
+                        Button { MealCameraPresenter.present { attachment = $0 } } label: { Label("Take photo", systemImage: "camera") }
                     }
                     Button { showsLibrary = true } label: { Label("Choose photo", systemImage: "photo.on.rectangle") }
                 } label: {
@@ -767,6 +920,15 @@ struct CalmCoachView: View {
                         .frame(width: 36, height: 40)
                 }
                 .accessibilityLabel(dictation.isListening ? "Stop listening" : "Ask by voice")
+                if input.isEmpty && attachment == nil && !dictation.isListening {
+                    Button(action: startVoice) {
+                        Image(systemName: "waveform.circle.fill")
+                            .font(.system(size: 32))
+                            .foregroundStyle(CalmHomePalette.line)
+                    }
+                    .accessibilityLabel("Talk with Kelex")
+                }
+                if !(input.isEmpty && attachment == nil && !dictation.isListening) {
                 Button { send(input) } label: {
                     Image(systemName: "arrow.up.circle.fill")
                         .font(.system(size: 32))
@@ -774,6 +936,7 @@ struct CalmCoachView: View {
                 }
                 .disabled(!canSend)
                 .accessibilityLabel("Send")
+                }
             }
         }
         .padding(.horizontal, 12)
@@ -796,6 +959,20 @@ struct CalmCoachView: View {
         }
         startNew()
         if let initialQuestion { send(initialQuestion) }
+    }
+
+    private func startVoice() {
+        dictation.stop()
+        inputFocused = false
+        if conversation == nil { startNew() }
+        voice.onUtterance = { text in send(text) }
+        withAnimation(.easeOut(duration: 0.2)) { isVoiceMode = true }
+        voice.start()
+    }
+
+    private func endVoice() {
+        voice.end()
+        withAnimation(.easeOut(duration: 0.2)) { isVoiceMode = false }
     }
 
     private func startNew() {
@@ -841,8 +1018,10 @@ struct CalmCoachView: View {
             let reply = try await CalmCoachClient.reply(to: current)
             conversation?.messages.append(CalmCoachMessage(role: .assistant, text: reply))
             if let conversation { CalmCoachStore.save(conversation) }
+            if isVoiceMode { voice.speak(reply) }
         } catch {
             errorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            if isVoiceMode, let errorText { voice.failed(errorText) }
             if case CalmCoachError.noKey = error { showsKeySheet = true }
             if case CalmCoachError.badKey = error { showsKeySheet = true }
         }
@@ -910,4 +1089,281 @@ struct KelexAvatar: View {
 struct CalmViewedImage: Identifiable {
     let id = UUID()
     let image: UIImage
+}
+
+// MARK: - Voice conversation
+
+/// Back-and-forth by voice: listens until a pause, hands the words over, speaks the answer, then
+/// listens again. Speech is recognized on the phone when it can be.
+@MainActor final class KelexVoice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
+    enum Phase: Equatable { case idle, listening, thinking, speaking }
+
+    @Published private(set) var phase: Phase = .idle
+    @Published private(set) var transcript = ""
+    @Published private(set) var errorText: String?
+    /// 0...1, how loud the microphone is, for the orb.
+    @Published private(set) var level: Double = 0
+
+    /// Called with what was said once they pause.
+    var onUtterance: ((String) -> Void)?
+
+    private let recognizer = SFSpeechRecognizer()
+    private let engine = AVAudioEngine()
+    private let synthesizer = AVSpeechSynthesizer()
+    private var request: SFSpeechAudioBufferRecognitionRequest?
+    private var task: SFSpeechRecognitionTask?
+    private var silenceTimer: Timer?
+    private var lastChange = Date()
+    private var isActive = false
+
+    /// How long a pause ends what they're saying.
+    private static let pause: TimeInterval = 1.4
+
+    override init() {
+        super.init()
+        synthesizer.delegate = self
+    }
+
+    func start() {
+        errorText = nil
+        isActive = true
+        SFSpeechRecognizer.requestAuthorization { status in
+            Task { @MainActor in
+                guard status == .authorized else {
+                    self.errorText = "Allow Speech Recognition for Kelex in Settings to talk with Kelex."
+                    self.phase = .idle
+                    return
+                }
+                let handle: (Bool) -> Void = { granted in
+                    Task { @MainActor in
+                        guard granted else {
+                            self.errorText = "Allow the microphone for Kelex in Settings to talk with Kelex."
+                            self.phase = .idle
+                            return
+                        }
+                        self.configureSession()
+                        self.listen()
+                    }
+                }
+                if #available(iOS 17.0, *) {
+                    AVAudioApplication.requestRecordPermission(completionHandler: handle)
+                } else {
+                    AVAudioSession.sharedInstance().requestRecordPermission(handle)
+                }
+            }
+        }
+    }
+
+    func end() {
+        isActive = false
+        stopListening()
+        synthesizer.stopSpeaking(at: .immediate)
+        phase = .idle
+        transcript = ""
+        // hand the audio session back to the way the app plays alerts
+        try? AVAudioSession.sharedInstance().setCategory(.playback, options: .mixWithOthers)
+    }
+
+    /// Tap while Kelex talks to cut in; tap while listening to send now.
+    func tap() {
+        switch phase {
+        case .speaking:
+            synthesizer.stopSpeaking(at: .immediate)
+            listen()
+        case .listening:
+            finishUtterance()
+        default:
+            break
+        }
+    }
+
+    /// The answer arrived: read it out, then listen again.
+    func speak(_ text: String) {
+        guard isActive else { return }
+        let spoken = Self.speakable(text)
+        guard !spoken.isEmpty else { listen(); return }
+        phase = .speaking
+        let utterance = AVSpeechUtterance(string: spoken)
+        utterance.voice = Self.voice
+        utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 1.02
+        utterance.pitchMultiplier = 0.95
+        synthesizer.speak(utterance)
+    }
+
+    func failed(_ message: String) {
+        errorText = message
+        if isActive { listen() }
+    }
+
+    private func configureSession() {
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth, .allowBluetoothA2DP])
+        try? session.setActive(true, options: .notifyOthersOnDeactivation)
+    }
+
+    private func listen() {
+        guard isActive else { return }
+        guard let recognizer, recognizer.isAvailable else {
+            errorText = "Speech recognition isn't available right now."
+            phase = .idle
+            return
+        }
+        stopListening()
+        transcript = ""
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.shouldReportPartialResults = true
+        if recognizer.supportsOnDeviceRecognition { request.requiresOnDeviceRecognition = true }
+        self.request = request
+
+        let input = engine.inputNode
+        input.removeTap(onBus: 0)
+        input.installTap(onBus: 0, bufferSize: 1024, format: input.outputFormat(forBus: 0)) { [weak self] buffer, _ in
+            request.append(buffer)
+            guard let data = buffer.floatChannelData?[0] else { return }
+            let count = Int(buffer.frameLength)
+            var sum: Float = 0
+            for index in stride(from: 0, to: count, by: 8) { sum += data[index] * data[index] }
+            let rms = sqrt(sum / Float(max(count / 8, 1)))
+            let level = min(1, Double(rms) * 12)
+            Task { @MainActor in self?.level = level }
+        }
+        engine.prepare()
+        do {
+            try engine.start()
+        } catch {
+            errorText = "Couldn't start the microphone."
+            phase = .idle
+            return
+        }
+        phase = .listening
+        lastChange = Date()
+        task = recognizer.recognitionTask(with: request) { [weak self] result, error in
+            Task { @MainActor in
+                guard let self, self.phase == .listening else { return }
+                if let result {
+                    let text = result.bestTranscription.formattedString
+                    if text != self.transcript {
+                        self.transcript = text
+                        self.lastChange = Date()
+                    }
+                    if result.isFinal { self.finishUtterance() }
+                }
+                if error != nil, !self.transcript.isEmpty { self.finishUtterance() }
+            }
+        }
+        silenceTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.phase == .listening, !self.transcript.isEmpty,
+                      Date().timeIntervalSince(self.lastChange) >= Self.pause else { return }
+                self.finishUtterance()
+            }
+        }
+    }
+
+    private func finishUtterance() {
+        let text = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard phase == .listening, !text.isEmpty else { return }
+        stopListening()
+        phase = .thinking
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        onUtterance?(text)
+    }
+
+    private func stopListening() {
+        silenceTimer?.invalidate()
+        silenceTimer = nil
+        if engine.isRunning { engine.stop() }
+        engine.inputNode.removeTap(onBus: 0)
+        request?.endAudio()
+        task?.cancel()
+        request = nil
+        task = nil
+        level = 0
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        Task { @MainActor in
+            if self.phase == .speaking { self.listen() }
+        }
+    }
+
+    /// The best installed English voice: premium, then enhanced, then the default.
+    private static var voice: AVSpeechSynthesisVoice? {
+        let language = Locale.current.language.languageCode?.identifier == "en" ? (Locale.current.identifier.replacingOccurrences(of: "_", with: "-")) : "en-US"
+        let voices = AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix("en") }
+        let sameRegion = voices.filter { $0.language == language }
+        for quality in [AVSpeechSynthesisVoiceQuality.premium, .enhanced] {
+            if let voice = sameRegion.first(where: { $0.quality == quality }) ?? voices.first(where: { $0.quality == quality }) { return voice }
+        }
+        return AVSpeechSynthesisVoice(language: language) ?? AVSpeechSynthesisVoice(language: "en-US")
+    }
+
+    /// The reply without its action lines and markdown, ready to read aloud.
+    static func speakable(_ text: String) -> String {
+        var body = CalmCoachReply(text).body
+        for mark in ["**", "__", "`", "#"] { body = body.replacingOccurrences(of: mark, with: "") }
+        body = body.replacingOccurrences(of: "\n- ", with: "\n").replacingOccurrences(of: "\n* ", with: "\n")
+        body = body.replacingOccurrences(of: "mg/dL", with: "milligrams per deciliter")
+        return body.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+/// The bottom panel while talking with Kelex: the crystal pulses with your voice.
+struct KelexVoicePanel: View {
+    @ObservedObject var voice: KelexVoice
+    let end: () -> Void
+
+    private var status: String {
+        switch voice.phase {
+        case .idle: return "Starting…"
+        case .listening: return voice.transcript.isEmpty ? "Listening…" : voice.transcript
+        case .thinking: return "Kelex is analyzing…"
+        case .speaking: return "Kelex is speaking. Tap to interrupt."
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Button(action: voice.tap) {
+                ZStack {
+                    Circle()
+                        .fill(CalmHomePalette.heroLines.opacity(0.25))
+                        .frame(width: 96, height: 96)
+                        .scaleEffect(1 + (voice.phase == .listening ? voice.level * 0.45 : (voice.phase == .speaking ? 0.12 : 0)))
+                        .animation(.easeOut(duration: 0.12), value: voice.level)
+                    KelexAvatar(size: 84)
+                        .opacity(voice.phase == .thinking ? 0.6 : 1)
+                    if voice.phase == .thinking {
+                        ProgressView().tint(.white)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(voice.phase == .speaking ? "Interrupt Kelex" : "Send now")
+
+            Text(status)
+                .font(.subheadline)
+                .foregroundStyle(voice.phase == .listening && !voice.transcript.isEmpty ? .primary : .secondary)
+                .multilineTextAlignment(.center)
+                .lineLimit(3)
+                .padding(.horizontal, 24)
+                .animation(.none, value: status)
+            if let error = voice.errorText {
+                Text(error).font(.footnote).foregroundStyle(Color(.systemOrange)).multilineTextAlignment(.center)
+            }
+            Button(role: .destructive, action: end) {
+                Label("End conversation", systemImage: "xmark")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 9)
+                    .background(Capsule().fill(Color(.secondarySystemBackground)))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Color(.systemRed))
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 14)
+        .padding(.bottom, 10)
+        .background(.bar)
+    }
 }

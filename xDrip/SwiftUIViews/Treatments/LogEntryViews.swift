@@ -869,7 +869,7 @@ struct LogEntryEditorView: View {
         return true
     }
 
-    private static func requestNightscoutSync() {
+    static func requestNightscoutSync() {
         let latest = UserDefaults.standard.timeStampLatestNightscoutSyncRequest ?? Date.distantPast
         if latest.timeIntervalSinceNow < -ConstantsNightscout.minimiumTimeBetweenTwoTreatmentSyncsInSeconds {
             UserDefaults.standard.timeStampLatestNightscoutSyncRequest = .now

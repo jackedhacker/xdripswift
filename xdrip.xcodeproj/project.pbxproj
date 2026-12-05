@@ -304,6 +304,7 @@
 		4D21B0CA1FF8000100000001 /* CalmHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D21A0CA1FF8000100000001 /* CalmHomeView.swift */; };
 		4E0A10050000000000000011 /* CalmExcursions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E0A10050000000000000010 /* CalmExcursions.swift */; };
 		4E0A10050000000000000015 /* CalmNutritionTrends.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E0A10050000000000000014 /* CalmNutritionTrends.swift */; };
+		4E0A1005000000000000001D /* CalmFoodImpact.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E0A1005000000000000001C /* CalmFoodImpact.swift */; };
 		4E0A1005000000000000001B /* CalmMealScores.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E0A1005000000000000001A /* CalmMealScores.swift */; };
 		4E0A10050000000000000019 /* CalmCoach.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E0A10050000000000000018 /* CalmCoach.swift */; };
 		4E0A10050000000000000017 /* CalmGoals.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E0A10050000000000000016 /* CalmGoals.swift */; };
@@ -1317,6 +1318,7 @@
 		4D21A0CA1FF8000100000001 /* CalmHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalmHomeView.swift; sourceTree = "<group>"; };
 		4E0A10050000000000000010 /* CalmExcursions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalmExcursions.swift; sourceTree = "<group>"; };
 		4E0A10050000000000000014 /* CalmNutritionTrends.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalmNutritionTrends.swift; sourceTree = "<group>"; };
+		4E0A1005000000000000001C /* CalmFoodImpact.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalmFoodImpact.swift; sourceTree = "<group>"; };
 		4E0A1005000000000000001A /* CalmMealScores.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalmMealScores.swift; sourceTree = "<group>"; };
 		4E0A10050000000000000018 /* CalmCoach.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalmCoach.swift; sourceTree = "<group>"; };
 		4E0A10050000000000000016 /* CalmGoals.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalmGoals.swift; sourceTree = "<group>"; };
@@ -2762,6 +2764,7 @@
 				4D21A0CA1FF8000100000001 /* CalmHomeView.swift */,
 				4E0A10050000000000000010 /* CalmExcursions.swift */,
 				4E0A10050000000000000014 /* CalmNutritionTrends.swift */,
+				4E0A1005000000000000001C /* CalmFoodImpact.swift */,
 				4E0A1005000000000000001A /* CalmMealScores.swift */,
 				4E0A10050000000000000018 /* CalmCoach.swift */,
 				4E0A10050000000000000016 /* CalmGoals.swift */,
@@ -5316,6 +5319,7 @@
 				4D21B0CA1FF8000100000001 /* CalmHomeView.swift in Sources */,
 				4E0A10050000000000000011 /* CalmExcursions.swift in Sources */,
 				4E0A10050000000000000015 /* CalmNutritionTrends.swift in Sources */,
+				4E0A1005000000000000001D /* CalmFoodImpact.swift in Sources */,
 				4E0A1005000000000000001B /* CalmMealScores.swift in Sources */,
 				4E0A10050000000000000019 /* CalmCoach.swift in Sources */,
 				4E0A10050000000000000017 /* CalmGoals.swift in Sources */,

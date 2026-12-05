@@ -123,7 +123,7 @@ struct CalmHomeActivityItem: Identifiable {
                 date: entry.date,
                 title: LogEntryText.title(type: entry.treatmentType, notes: entry.notes),
                 subtitle: LogEntryText.amount(type: entry.treatmentType, value: entry.value) ?? "",
-                systemImage: makeSystemImage(for: entry.treatmentType),
+                systemImage: entry.treatmentType == .Carbs && MealNutritionStore.isDrink(entry.objectID) ? LogEntryKind.drink.systemImage : makeSystemImage(for: entry.treatmentType),
                 snapshot: TreatmentSnapshot(treatmentEntry: entry),
                 response: LogGlucoseResponse.compute(type: entry.treatmentType, date: entry.date, value: entry.value, readings: readings)
             )
@@ -168,6 +168,9 @@ struct CalmChartMarker: Identifiable {
     var durationMinutes: Double? = nil
     /// For opening the entry when its dot is tapped.
     var snapshot: TreatmentSnapshot? = nil
+    var isDrink = false
+
+    var symbol: String { isMeal ? (isDrink ? LogEntryKind.drink.systemImage : "fork.knife") : "figure.run" }
 
     var endDate: Date? {
         guard let durationMinutes, durationMinutes > 0 else { return nil }
@@ -191,7 +194,8 @@ struct CalmChartMarker: Identifiable {
                 amount: LogEntryText.amount(type: $0.treatmentType, value: $0.value),
                 response: LogGlucoseResponse.compute(type: $0.treatmentType, date: $0.date, value: $0.value, readings: readings),
                 durationMinutes: $0.treatmentType == .Exercise ? $0.value : nil,
-                snapshot: TreatmentSnapshot(treatmentEntry: $0)
+                snapshot: TreatmentSnapshot(treatmentEntry: $0),
+                isDrink: $0.treatmentType == .Carbs && MealNutritionStore.isDrink($0.objectID)
             )
         }
     }
@@ -364,6 +368,8 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
     var nutrition: CalmNutritionHistory? = nil
     var goals: [CalmGoalProgress] = []
     var mealLibrary = CalmMealLibrary.empty
+    var foodImpact = CalmFoodImpactReport.empty
+    var openFoodImpact: () -> Void = {}
     var goalValues: [CalmGoalKind: Double] = [:]
     /// Opens the chat, optionally with a question to ask straight away.
     var openCoach: (String?) -> Void = { _ in }
@@ -402,7 +408,7 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
                     .calmEntrance(4, appeared)
                 }
                 if let nutrition, nutrition.hasMeals { CalmNutritionCard(history: nutrition).calmEntrance(5, appeared) }
-                if mealLibrary.scoredMealCount >= 3 { CalmMealScoresCard(library: mealLibrary, openLog: openLog).calmEntrance(5, appeared) }
+                if !mealLibrary.groups.isEmpty { CalmMealScoresCard(library: mealLibrary, impact: foodImpact, openLog: openLog, openImpact: openFoodImpact).calmEntrance(5, appeared) }
                 if showsSensor && !sensor.title.isEmpty { sensorCard.calmEntrance(5, appeared) }
                 activityLog.calmEntrance(6, appeared)
             }
@@ -625,6 +631,7 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
                     presenting: logAtDate
                 ) { date in
                     Button("Meal") { openLog(.addMealAt(date)) }
+                    Button("Drink") { openLog(.addDrinkAt(date)) }
                     Button("Workout") { openLog(.addWorkoutAt(date)) }
                     Button("Cancel", role: .cancel) {}
                 }
@@ -956,15 +963,15 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
                 .font(.system(size: 15))
                 .foregroundStyle(CalmHomePalette.secondaryInk)
                 .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 spikeButton("Meal", systemImage: "fork.knife") { openLog(.addMealAt(spike.riseStart)) }
+                spikeButton("Drink", systemImage: LogEntryKind.drink.systemImage) { openLog(.addDrinkAt(spike.riseStart)) }
                 spikeButton("Workout", systemImage: "figure.run") { openLog(.addWorkoutAt(spike.riseStart)) }
-                Spacer(minLength: 0)
-                Button("Nothing") { withAnimation(.easeOut(duration: 0.2)) { dismissSpike() } }
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(CalmHomePalette.secondaryInk)
-                    .buttonStyle(.plain)
             }
+            Button("Nothing to log") { withAnimation(.easeOut(duration: 0.2)) { dismissSpike() } }
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(CalmHomePalette.secondaryInk)
+                .buttonStyle(.plain)
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -978,9 +985,10 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
     private func spikeButton(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Label(title, systemImage: systemImage)
-                .font(.system(size: 15, weight: .medium))
+                .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(CalmHomePalette.ink)
-                .padding(.horizontal, 14)
+                .lineLimit(1)
+                .padding(.horizontal, 12)
                 .padding(.vertical, 9)
                 .background(Capsule().fill(CalmHomePalette.sageTile))
         }
@@ -1258,6 +1266,7 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
                 Spacer(minLength: 8)
                 Menu {
                     Button { openLog(.addMeal) } label: { Label("Meal", systemImage: "fork.knife") }
+                    Button { openLog(.addDrink) } label: { Label("Drink", systemImage: LogEntryKind.drink.systemImage) }
                     Button { openLog(.addWorkout) } label: { Label("Workout", systemImage: "figure.run") }
                     Divider()
                     Button { openLog(.add) } label: { Label("Something else…", systemImage: "ellipsis.circle") }
@@ -1278,11 +1287,12 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
 
             if activity.isEmpty {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("Log a meal or workout to see how it moves your glucose.")
+                    Text("Log a meal, drink or workout to see how it moves your glucose.")
                         .font(.system(size: 15))
                         .foregroundStyle(CalmHomePalette.secondaryInk)
                     HStack(spacing: 10) {
                         quickLogButton("Meal", systemImage: "fork.knife") { openLog(.addMeal) }
+                        quickLogButton("Drink", systemImage: LogEntryKind.drink.systemImage) { openLog(.addDrink) }
                         quickLogButton("Workout", systemImage: "figure.run") { openLog(.addWorkout) }
                     }
                 }
@@ -1585,7 +1595,7 @@ struct CalmTrendChart: View {
                         ZStack {
                             Circle().fill(CalmHomePalette.card)
                             Circle().strokeBorder(marker.isMeal ? CalmHomePalette.high : CalmHomePalette.workout, lineWidth: 1.5)
-                            Image(systemName: marker.isMeal ? "fork.knife" : "figure.run")
+                            Image(systemName: marker.symbol)
                                 .font(.system(size: 9, weight: .semibold))
                                 .foregroundStyle(CalmHomePalette.ink)
                         }
@@ -1710,7 +1720,7 @@ struct CalmTrendChart: View {
     private func markerCallout(_ marker: CalmChartMarker, value: Double) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
-                Image(systemName: marker.isMeal ? "fork.knife" : "figure.run")
+                Image(systemName: marker.symbol)
                     .font(.system(size: 12, weight: .semibold))
                 Text(marker.title)
                     .font(.system(size: 15, weight: .semibold))
@@ -1758,6 +1768,7 @@ struct CalmTrendChart: View {
         let date: Date
         let value: Double
         let isMeal: Bool
+        let symbol: String
     }
 
     private struct WorkoutSpan: Identifiable {
@@ -1789,7 +1800,7 @@ struct CalmTrendChart: View {
             guard marker.date >= chartState.startDate, marker.date <= chartState.endDate,
                   let nearest = points.min(by: { abs($0.date.timeIntervalSince(marker.date)) < abs($1.date.timeIntervalSince(marker.date)) }),
                   abs(nearest.date.timeIntervalSince(marker.date)) < 20 * 60 else { return nil }
-            return PlacedMarker(id: marker.id, date: marker.date, value: nearest.value, isMeal: marker.isMeal)
+            return PlacedMarker(id: marker.id, date: marker.date, value: nearest.value, isMeal: marker.isMeal, symbol: marker.symbol)
         }
     }
 

@@ -76,6 +76,8 @@ struct CalmPastMeal: Identifiable {
     let nutrition: MealNutrition?
     let score: CalmMealScore?
 
+    var isDrink: Bool { nutrition?.isDrink == true }
+
     var id: NSManagedObjectID { snapshot.objectID }
     var date: Date { snapshot.date }
 }
@@ -115,6 +117,7 @@ struct CalmMealGroup: Identifiable {
     var name: String { meals.first?.name ?? "Meal" }
     var latest: CalmPastMeal { meals[0] }
     var count: Int { meals.count }
+    var isDrink: Bool { latest.isDrink }
 
     /// The newest one that has nutrition, else the newest; it's what "log again" copies.
     var template: CalmPastMeal { meals.first { $0.nutrition != nil } ?? latest }
@@ -176,7 +179,9 @@ struct CalmMealLibrary {
 
 struct CalmMealScoresCard: View {
     let library: CalmMealLibrary
+    var impact = CalmFoodImpactReport.empty
     let openLog: (TreatmentEditorState) -> Void
+    var openImpact: () -> Void = {}
 
     @AppStorage("calmMealScoresShowsSpikes") private var showsSpikes = false
     @AppStorage("calmMealScoresMealtime") private var mealtimeRaw = CalmMealtime.all.rawValue
@@ -241,6 +246,31 @@ struct CalmMealScoresCard: View {
             Text("Last 30 days · average rise in the 3 hours after eating")
                 .font(.system(size: 12))
                 .foregroundStyle(CalmHomePalette.secondaryInk)
+
+            Button(action: openImpact) {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "lightbulb")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(CalmHomePalette.line)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("What affects you most")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(CalmHomePalette.ink)
+                        Text(impact.insights.first?.text ?? (impact.raisers.first.map { "\($0.name) raises you the most so far." } ?? "Foods, drinks and patterns from everything you've logged."))
+                            .font(.system(size: 13))
+                            .foregroundStyle(CalmHomePalette.secondaryInk)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .multilineTextAlignment(.leading)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(CalmHomePalette.secondaryInk)
+                }
+                .padding(14)
+                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(CalmHomePalette.sageTile))
+            }
+            .buttonStyle(.plain)
         }
         .padding(20)
         .background(
@@ -338,7 +368,7 @@ struct CalmHaveItAgainSection: View {
                     HStack(spacing: 12) {
                         Image(systemName: "arrow.clockwise.circle.fill")
                             .font(.system(size: 22))
-                            .foregroundStyle(ConstantsGlucoseChart.carbsTreatmentColor)
+                            .foregroundStyle(group.isDrink ? LogEntryKind.drink.tint : LogEntryKind.meal.tint)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(group.name).foregroundStyle(.primary).lineLimit(1)
                             Text(detail(group)).font(.caption).foregroundStyle(.secondary).lineLimit(1)

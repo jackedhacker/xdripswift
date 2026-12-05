@@ -137,6 +137,8 @@ struct MealEstimate: Codable, Equatable {
     }
 
     let is_food: Bool
+    /// Mainly a beverage: coffee, shake, soda, juice, beer, wine…
+    let is_drink: Bool
     let name: String
     let items: [Item]
     let calories_kcal: Double
@@ -173,6 +175,10 @@ enum MealPhotoError: LocalizedError {
 
 /// Sends one meal photo to Claude and reads back a structured estimate.
 enum MealPhotoAnalyzer {
+    /// Raised whenever the estimate gains fields, so older meals can be re-analyzed.
+    /// 1: carbs, calories, protein, fat. 2: full nutrition panel and items. 3: drinks.
+    static let estimateVersion = 3
+
     private static let endpoint = URL(string: "https://api.anthropic.com/v1/messages")!
     private static let model = "claude-opus-5-5"
 
@@ -199,18 +205,22 @@ enum MealPhotoAnalyzer {
     The name is a short title someone would write in a food log, like "Chicken burrito bowl" or \
     "Oatmeal with berries". Confidence is high when the foods and portions are clear, medium when \
     one of them is uncertain, low when both are. If what you're given is not food or drink, set \
-    is_food to false and every number to 0.
+    is_food to false and every number to 0. Drinks count as food: set is_food true and is_drink \
+    true for anything that is mainly a beverage, such as coffee, tea, a protein shake, smoothie, \
+    soda, juice, beer, wine or a cocktail. For a protein shake, use the powder and the liquid it \
+    was mixed with (water unless described).
     """
 
     private static let schema: [String: Any] = [
         "type": "object",
         "additionalProperties": false,
         "required": [
-            "is_food", "name", "items", "calories_kcal", "carbs_g", "fiber_g", "sugar_g", "protein_g", "fat_g",
+            "is_food", "is_drink", "name", "items", "calories_kcal", "carbs_g", "fiber_g", "sugar_g", "protein_g", "fat_g",
             "saturated_fat_g", "cholesterol_mg", "sodium_mg", "glucose_impact", "glucose_impact_reason", "confidence", "notes",
         ],
         "properties": [
             "is_food": ["type": "boolean"],
+            "is_drink": ["type": "boolean"],
             "name": ["type": "string"],
             "items": [
                 "type": "array",
@@ -428,6 +438,11 @@ struct MealNutrition: Codable, Equatable {
     var items: [String] = []
     var confidence: String?
     var photoFile: String?
+    /// Logged as a drink rather than a meal.
+    var isDrink: Bool? = nil
+    /// Which version of the estimate filled this in (see `MealPhotoAnalyzer.estimateVersion`), so
+    /// older meals can be brought up to date.
+    var estimateVersion: Int? = nil
 }
 
 enum MealNutritionStore {
@@ -450,6 +465,10 @@ enum MealNutritionStore {
         let loaded = (try? Data(contentsOf: indexURL)).flatMap { try? JSONDecoder().decode([String: MealNutrition].self, from: $0) } ?? [:]
         cache = loaded
         return loaded
+    }
+
+    static func isDrink(_ objectID: NSManagedObjectID) -> Bool {
+        nutrition(for: objectID)?.isDrink == true
     }
 
     static func nutrition(for objectID: NSManagedObjectID) -> MealNutrition? {
@@ -912,7 +931,7 @@ struct MealPhotoSection: View {
             if let estimate {
                 Text("Estimated by \(MealAIProvider.selected.name) (\(estimate.confidence) confidence). Check the carbs before saving.\(estimate.notes.isEmpty ? "" : " " + estimate.notes)")
             } else if image == nil {
-                Text("Snap your meal or describe it, and \(MealAIProvider.selected.name) will estimate carbs, calories and the rest.")
+                Text("Snap it or describe it, and \(MealAIProvider.selected.name) will estimate carbs, calories, protein and the rest.")
             }
         }
         .fullScreenCover(isPresented: $showsCamera) {

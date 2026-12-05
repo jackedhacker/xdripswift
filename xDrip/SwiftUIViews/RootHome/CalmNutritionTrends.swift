@@ -327,7 +327,7 @@ struct CalmLastMeal: Equatable {
         }
 
         guard let latest = treatments
-            .filter({ $0.treatmentType == .Carbs && now.timeIntervalSince($0.date) <= 24 * 3600 })
+            .filter({ $0.treatmentType == .Carbs && now.timeIntervalSince($0.date) <= 24 * 3600 && !MealNutritionStore.isDrink($0.objectID) })
             .max(by: { $0.date < $1.date }) else { return result }
 
         let readings = LogGlucoseResponse.readings(

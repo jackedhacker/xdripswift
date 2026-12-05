@@ -16,7 +16,7 @@ import SwiftUI
 
 enum CalmCoachContext {
     /// A few thousand tokens describing the last two weeks, goals and measurements.
-    static func build(coreDataManager: CoreDataManager, data: CalmGoalData, goals: [CalmGoalProgress]) -> String {
+    static func build(coreDataManager: CoreDataManager, data: CalmGoalData, goals: [CalmGoalProgress], foodImpact: String? = nil) -> String {
         let now = data.now
         let day: TimeInterval = 24 * 3600
         let isMgDl = UserDefaults.standard.bloodGlucoseUnitIsMgDl
@@ -118,6 +118,7 @@ enum CalmCoachContext {
             let reference = nutrient.dailyValue.map { " (daily value \(whole($0)))" } ?? ""
             return "\(nutrient.title.lowercased()) \(whole(mean)) \(unit)\(reference)"
         }
+        if let foodImpact { lines.append(foodImpact) }
         if !averages.isEmpty { lines.append("Average per day over the last 7 days with logged meals: " + averages.joined(separator: ", ") + ". Only meals with estimates count toward nutrients other than carbs.") }
 
         // Goals and measurements
@@ -650,7 +651,12 @@ struct CalmCoachView: View {
         goalData = data
         goals = CalmGoalStore.goals.map { data.progress(for: $0) }
         conversation = CalmCoachConversation(
-            context: CalmCoachContext.build(coreDataManager: coreDataManager, data: data, goals: goals),
+            context: CalmCoachContext.build(
+                coreDataManager: coreDataManager,
+                data: data,
+                goals: goals,
+                foodImpact: CalmFoodImpactReport.build(library: CalmMealLibrary.load(coreDataManager: coreDataManager, readings: data.readings), workouts: data.workouts).coachSummary
+            ),
             provider: MealAIProvider.selected.rawValue
         )
         errorText = nil

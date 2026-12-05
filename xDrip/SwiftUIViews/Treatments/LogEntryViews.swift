@@ -236,6 +236,7 @@ struct LogAddChooserView: View {
             Section {
                 HStack(spacing: 12) {
                     bigButton(kind: .meal)
+                    bigButton(kind: .drink)
                     bigButton(kind: .workout)
                 }
                 .listRowInsets(EdgeInsets())
@@ -341,6 +342,7 @@ struct LogAddChooserView: View {
 
 enum LogEntryKind {
     case meal
+    case drink
     case workout
 
     init?(type: TreatmentType) {
@@ -351,10 +353,39 @@ enum LogEntryKind {
         }
     }
 
-    var treatmentType: TreatmentType { self == .meal ? .Carbs : .Exercise }
-    var title: String { self == .meal ? "Meal" : "Workout" }
-    var systemImage: String { self == .meal ? "fork.knife" : "figure.run" }
-    var tint: Color { self == .meal ? ConstantsGlucoseChart.carbsTreatmentColor : TreatmentType.Exercise.iconColor }
+    /// Drinks are stored as carbs entries, marked beside them in the nutrition store.
+    init?(entry: TreatmentEntry) {
+        guard let kind = LogEntryKind(type: entry.treatmentType) else { return nil }
+        self = kind == .meal && MealNutritionStore.isDrink(entry.objectID) ? .drink : kind
+    }
+
+    /// Meals and drinks share the photo, nutrition and estimate.
+    var isFood: Bool { self != .workout }
+    var treatmentType: TreatmentType { self == .workout ? .Exercise : .Carbs }
+
+    var title: String {
+        switch self {
+        case .meal: return "Meal"
+        case .drink: return "Drink"
+        case .workout: return "Workout"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .meal: return "fork.knife"
+        case .drink: return "cup.and.saucer.fill"
+        case .workout: return "figure.run"
+        }
+    }
+
+    var tint: Color {
+        switch self {
+        case .meal: return ConstantsGlucoseChart.carbsTreatmentColor
+        case .drink: return Color(red: 0.30, green: 0.62, blue: 0.76)
+        case .workout: return TreatmentType.Exercise.iconColor
+        }
+    }
 }
 
 struct LogEntryEditorView: View {
@@ -394,6 +425,8 @@ struct LogEntryEditorView: View {
     private enum Field { case name, amount }
 
     private static let mealSuggestions = ["Breakfast", "Lunch", "Dinner", "Snack"]
+    private static let drinkSuggestions = ["Protein shake", "Coffee", "Latte", "Tea", "Smoothie", "Juice", "Soda", "Diet soda", "Beer", "Wine", "Cocktail", "Kombucha"]
+    private var nameSuggestions: [String] { kind == .drink ? Self.drinkSuggestions : Self.mealSuggestions }
     private static let workoutTypes = ["Walk", "Run", "HIIT", "Barry's", "Strength", "Cycle", "Yoga", "Swim", "Sport"]
     private static let workoutMinutes = [15, 30, 45, 60, 90]
     private let log = OSLog(subsystem: ConstantsLog.subSystem, category: ConstantsLog.categoryApplicationDataTreatments)
@@ -439,14 +472,14 @@ struct LogEntryEditorView: View {
     private var canSave: Bool {
         guard !amountIsInvalid, date <= latestDate else { return false }
         switch kind {
-        case .meal: return !trimmedName.isEmpty || (amount ?? 0) > 0
+        case .meal, .drink: return !trimmedName.isEmpty || (amount ?? 0) > 0
         case .workout: return (amount ?? 0) > 0 && (amount ?? 0) <= 24 * 60
         }
     }
 
     var body: some View {
         Form {
-            if kind == .meal {
+            if kind.isFood {
                 if !isEditing && trimmedName.isEmpty && mealPhoto == nil && amountText.isEmpty && !pastMeals.isEmpty {
                     CalmHaveItAgainSection(groups: pastMeals, pick: applyPastMeal)
                 }
@@ -504,10 +537,10 @@ struct LogEntryEditorView: View {
             Button("Delete", role: .destructive) { if delete() { onSave() } }
         }
         .onAppear {
-            if kind == .meal {
+            if kind.isFood {
                 recentNames = loadRecentMealNames()
                 if !isEditing {
-                    pastMeals = CalmMealLibrary.load(coreDataManager: coreDataManager, readings: nil).groups
+                    pastMeals = CalmMealLibrary.load(coreDataManager: coreDataManager, readings: nil).groups.filter { $0.isDrink == (kind == .drink) }
                     if let template, copiedFrom == nil {
                         if let past = pastMeals.flatMap(\.meals).first(where: { $0.snapshot.objectID == template.objectID }) {
                             applyPastMeal(past)
@@ -525,12 +558,12 @@ struct LogEntryEditorView: View {
 
     private var mealSection: some View {
         Section {
-            TextField("What did you eat?", text: $name)
+            TextField(kind == .drink ? "What did you drink?" : "What did you eat?", text: $name)
                 .focused($focusedField, equals: .name)
                 .textInputAutocapitalization(.sentences)
                 .submitLabel(.done)
 
-            let suggestions = (recentNames + Self.mealSuggestions).reduce(into: [String]()) { result, item in
+            let suggestions = (recentNames + nameSuggestions).reduce(into: [String]()) { result, item in
                 if !result.contains(where: { $0.caseInsensitiveCompare(item) == .orderedSame }) { result.append(item) }
             }
             ScrollView(.horizontal, showsIndicators: false) {
@@ -605,7 +638,7 @@ struct LogEntryEditorView: View {
     }
 
     private func applyEstimate(_ estimate: MealEstimate, captureDate: Date?) {
-        let generic = Self.mealSuggestions.contains { trimmedName.caseInsensitiveCompare($0) == .orderedSame }
+        let generic = nameSuggestions.contains { trimmedName.caseInsensitiveCompare($0) == .orderedSame }
         if trimmedName.isEmpty || generic { name = estimate.name }
         amountText = String(Int((estimate.carbs_g / 5).rounded() * 5))
         caloriesText = String(Int(estimate.calories_kcal.rounded()))
@@ -648,14 +681,14 @@ struct LogEntryEditorView: View {
 
     /// Keeps calories, protein, fat and the photo beside a saved meal.
     private func saveNutrition(for savedEntry: TreatmentEntry) {
-        guard kind == .meal else { return }
+        guard kind.isFood else { return }
         let number: (String) -> Double? = { $0.trimmingCharacters(in: .whitespaces).toDouble() }
         let calories = number(caloriesText), protein = number(proteinText), fat = number(fatText)
         let saturatedFat = number(saturatedFatText), cholesterol = number(cholesterolText), sodium = number(sodiumText)
         let fiber = number(fiberText), sugar = number(sugarText)
         let details = mealDetails.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasAnything = [calories, protein, fat, saturatedFat, cholesterol, sodium, fiber, sugar].contains { $0 != nil }
-            || mealPhoto != nil || !details.isEmpty
+            || mealPhoto != nil || !details.isEmpty || kind == .drink
         let existing = MealNutritionStore.nutrition(for: savedEntry.objectID)
         guard hasAnything || existing != nil else { return }
         let nutrition = hasAnything ? MealNutrition(
@@ -672,7 +705,9 @@ struct LogEntryEditorView: View {
             details: details.isEmpty ? nil : details,
             items: mealEstimate?.items.map { "\($0.food) (\($0.portion))" } ?? existing?.items ?? templateNutrition?.items ?? [],
             confidence: mealEstimate?.confidence ?? existing?.confidence ?? templateNutrition?.confidence,
-            photoFile: existing?.photoFile
+            photoFile: existing?.photoFile,
+            isDrink: kind == .drink ? true : nil,
+            estimateVersion: mealEstimate != nil ? MealPhotoAnalyzer.estimateVersion : (existing?.estimateVersion ?? templateNutrition?.estimateVersion)
         ) : nil
         // only write the photo when it's new in this edit
         let newPhoto = mealEstimate != nil || existing?.photoFile == nil
@@ -743,7 +778,7 @@ struct LogEntryEditorView: View {
     private func loadRecentMealNames() -> [String] {
         TreatmentEntryAccessor(coreDataManager: coreDataManager)
             .getLatestTreatments(limit: 300, howOld: 60 * 60 * 24 * 60)
-            .filter { !$0.treatmentdeleted && $0.treatmentType == .Carbs }
+            .filter { !$0.treatmentdeleted && $0.treatmentType == .Carbs && MealNutritionStore.isDrink($0.objectID) == (kind == .drink) }
             .compactMap { $0.notes?.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
             .reduce(into: [String]()) { result, item in

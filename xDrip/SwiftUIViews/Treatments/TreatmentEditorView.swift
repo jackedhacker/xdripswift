@@ -37,17 +37,21 @@ struct TreatmentEditorContainerView: View {
                 LogEntryEditorView(coreDataManager: coreDataManager, kind: .meal, entry: nil, onSave: onSave, onCancel: onCancel)
             case .addWorkout:
                 LogEntryEditorView(coreDataManager: coreDataManager, kind: .workout, entry: nil, onSave: onSave, onCancel: onCancel)
+            case .addDrink:
+                LogEntryEditorView(coreDataManager: coreDataManager, kind: .drink, entry: nil, onSave: onSave, onCancel: onCancel)
+            case .addDrinkAt(let date):
+                LogEntryEditorView(coreDataManager: coreDataManager, kind: .drink, entry: nil, initialDate: date, onSave: onSave, onCancel: onCancel)
             case .addMealAt(let date):
                 LogEntryEditorView(coreDataManager: coreDataManager, kind: .meal, entry: nil, initialDate: date, onSave: onSave, onCancel: onCancel)
             case .addWorkoutAt(let date):
                 LogEntryEditorView(coreDataManager: coreDataManager, kind: .workout, entry: nil, initialDate: date, onSave: onSave, onCancel: onCancel)
             case .addMealLike(let treatment):
-                LogEntryEditorView(coreDataManager: coreDataManager, kind: .meal, entry: nil, template: treatment, onSave: onSave, onCancel: onCancel)
+                LogEntryEditorView(coreDataManager: coreDataManager, kind: MealNutritionStore.isDrink(treatment.objectID) ? .drink : .meal, entry: nil, template: treatment, onSave: onSave, onCancel: onCancel)
             case .edit(let treatment):
                 // A stale or deleted row must not open an empty editor in add mode.
                 if let entry = TreatmentEntryAccessor(coreDataManager: coreDataManager)
                     .getTreatment(objectID: treatment.objectID), !entry.isDeleted, !entry.treatmentdeleted {
-                    if let kind = LogEntryKind(type: entry.treatmentType) {
+                    if let kind = LogEntryKind(entry: entry) {
                         LogEntryEditorView(coreDataManager: coreDataManager, kind: kind, entry: entry, onSave: onSave, onCancel: onCancel)
                     } else {
                     TreatmentEditorScreen(

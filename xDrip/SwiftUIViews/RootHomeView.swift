@@ -96,6 +96,8 @@ struct RootHomeView: View {
     @State private var calmGoalValues: [CalmGoalKind: Double] = [:]
     @State private var calmGoalsLoadedAt: Date?
     @State private var calmMealLibrary = CalmMealLibrary.empty
+    @State private var calmFoodImpact = CalmFoodImpactReport.empty
+    @State private var showsFoodImpact = false
     @State private var calmCoachRequest: CalmCoachRequest?
     @AppStorage(CalmAppearance.defaultsKey) private var calmAppearance = CalmAppearance.automatic.rawValue
     @State private var calmNutrition: CalmNutritionHistory?
@@ -364,6 +366,8 @@ struct RootHomeView: View {
             nutrition: calmNutrition,
             goals: calmGoals,
             mealLibrary: calmMealLibrary,
+            foodImpact: calmFoodImpact,
+            openFoodImpact: { showsFoodImpact = true },
             goalValues: calmGoalValues,
             openCoach: { calmCoachRequest = CalmCoachRequest(question: $0) },
             excursionDays: $calmExcursionDays,
@@ -415,6 +419,11 @@ struct RootHomeView: View {
         .onReceive(NotificationCenter.default.publisher(for: CalmGoalStore.didChangeNotification).receive(on: RunLoop.main)) { _ in
             reloadCalmGoals(force: true)
         }
+        .sheet(isPresented: $showsFoodImpact) {
+            CalmFoodImpactView(report: calmFoodImpact, coreDataManager: coreDataManager) { question in
+                calmCoachRequest = CalmCoachRequest(question: question)
+            }
+        }
         .sheet(item: $calmCoachRequest) { request in
             CalmCoachView(coreDataManager: coreDataManager, initialQuestion: request.question)
         }
@@ -450,6 +459,7 @@ struct RootHomeView: View {
         }
         calmGoalValues = values
         calmMealLibrary = CalmMealLibrary.load(coreDataManager: coreDataManager, readings: data.readings)
+        calmFoodImpact = CalmFoodImpactReport.build(library: calmMealLibrary, workouts: data.workouts)
     }
 
     private func reloadCalmExcursions() {

@@ -36,7 +36,7 @@ struct StatisticsView: View {
         .toolbarBackground(StatisticsCalmStyle.background, for: .navigationBar)
         .toolbarColorScheme(StatisticsCalmStyle.isOn ? .light : nil, for: .navigationBar)
         .environment(\.agpUsesLightPalette, StatisticsCalmStyle.isOn)
-        .environment(\.colorScheme, StatisticsCalmStyle.isOn ? .light : .dark)
+        .environment(\.colorScheme, StatisticsCalmStyle.isOn ? (CalmAppearance.resolvedStyle == .dark ? .dark : .light) : .dark)
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 OnlineHelpButton(topic: .statistics, tint: StatisticsCalmStyle.isOn ? CalmHomePalette.line : ConstantsAppColors.toolbarAction)

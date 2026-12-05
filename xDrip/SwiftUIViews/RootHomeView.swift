@@ -92,6 +92,7 @@ struct RootHomeView: View {
     @State private var calmExcursions: CalmExcursionSummary?
     @State private var calmToday = CalmTodayNutrition()
     @State private var calmLastMeal = CalmLastMeal()
+    @AppStorage(CalmAppearance.defaultsKey) private var calmAppearance = CalmAppearance.automatic.rawValue
     @State private var calmNutrition: CalmNutritionHistory?
     @AppStorage("calmExcursionDays") private var calmExcursionDays = 7
     @State private var calmLogEditorState: TreatmentEditorState?
@@ -390,7 +391,12 @@ struct RootHomeView: View {
                 }
             }
         )
-        .onAppear(perform: reloadCalmActivity)
+        .onAppear {
+            reloadCalmActivity()
+            CalmAppearance.startFollowingSystem()
+            CalmAppearance.apply()
+        }
+        .onChange(of: calmAppearance) { _ in CalmAppearance.apply() }
         .onChange(of: state.chartRevision) { _ in reloadCalmActivity() }
         .onChange(of: calmExcursionDays) { _ in reloadCalmExcursions() }
         .onReceive(NotificationCenter.default.publisher(for: HealthWorkoutImporter.didImportNotification).receive(on: RunLoop.main)) { _ in

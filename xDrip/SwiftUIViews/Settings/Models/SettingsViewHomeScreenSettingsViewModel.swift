@@ -140,6 +140,17 @@ class SettingsViewHomeScreenSettingsViewModel: NSObject, SettingsViewModelProtoc
             nativeSettingsRow(id: "homeScreen.showOriginalBGReadings", index: Setting.showOriginalBGReadings.rawValue, sectionID: sectionID),
             nativeSettingsRow(id: "homeScreen.showSensorNoise", index: Setting.showSensorNoise.rawValue, sectionID: sectionID),
             // Fork: off = calm card layout on iPhone, on = upstream's original dense layout.
+            // Fork: light, dark, or following the iPhone.
+            SettingsRow(id: "homeScreen.calmAppearance", title: "Appearance", control: .menu(
+                options: {
+                    CalmAppearance.allCases.map { SettingsMenuOption(title: $0.title, isSelected: CalmAppearance.current == $0) }
+                },
+                selectOption: { index in
+                    guard CalmAppearance.allCases.indices.contains(index) else { return }
+                    UserDefaults.standard.set(CalmAppearance.allCases[index].rawValue, forKey: CalmAppearance.defaultsKey)
+                    CalmAppearance.apply()
+                }
+            )),
             SettingsRow(id: "homeScreen.useClassicHomeLayout", title: Texts_SettingsView.useClassicHomeLayout, control: .toggle(isOn: { UserDefaults.standard.useClassicHomeLayout }, setIsOn: { UserDefaults.standard.useClassicHomeLayout = $0 })),
             // Display-only: replaces the home screen chart glucose with generated test data. Alerts, uploads and stored data are untouched.
             SettingsRow(id: "homeScreen.demoModeEnabled", title: Texts_SettingsView.demoModeEnabled, control: .toggle(isOn: { UserDefaults.standard.demoModeEnabled }, setIsOn: { UserDefaults.standard.demoModeEnabled = $0 }))

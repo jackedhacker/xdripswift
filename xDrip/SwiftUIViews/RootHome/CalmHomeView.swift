@@ -13,26 +13,84 @@ import SwiftUI
 // MARK: - Palette
 
 enum CalmHomePalette {
-    static let background = Color(red: 0.965, green: 0.965, blue: 0.945)
-    static let card = Color.white
-    static let ink = Color(red: 0.11, green: 0.19, blue: 0.17)
-    static let secondaryInk = Color(red: 0.37, green: 0.43, blue: 0.40)
+    // Page surfaces and text follow light or dark appearance (see CalmAppearance).
+    static let background = dynamic(light: (0.965, 0.965, 0.945), dark: (0.063, 0.082, 0.075))
+    static let card = dynamic(light: (1, 1, 1), dark: (0.110, 0.137, 0.125))
+    static let ink = dynamic(light: (0.11, 0.19, 0.17), dark: (0.91, 0.93, 0.90))
+    static let secondaryInk = dynamic(light: (0.37, 0.43, 0.40), dark: (0.62, 0.68, 0.65))
+    static let line = dynamic(light: (0.27, 0.47, 0.36), dark: (0.47, 0.72, 0.56))
+    static let band = dynamic(light: (0.91, 0.94, 0.87), dark: (0.13, 0.19, 0.15))
+    static let guide = dynamic(light: (0.70, 0.75, 0.70), dark: (0.36, 0.42, 0.39))
+    static let sageTile = dynamic(light: (0.90, 0.92, 0.86), dark: (0.15, 0.20, 0.17))
+    static let sandTile = dynamic(light: (0.94, 0.92, 0.87), dark: (0.19, 0.18, 0.15))
+    static let segmentTrack = dynamic(light: (0.93, 0.94, 0.91), dark: (0.15, 0.18, 0.17))
+    static let border = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor.white.withAlphaComponent(0.08) : UIColor.black.withAlphaComponent(0.08) })
+    static let low = dynamic(light: (0.78, 0.30, 0.24), dark: (0.93, 0.47, 0.40))
+    static let high = dynamic(light: (0.80, 0.52, 0.12), dark: (0.93, 0.66, 0.30))
+    static let workout = dynamic(light: (0.22, 0.47, 0.72), dark: (0.45, 0.66, 0.90))
+
+    // The green hero cards look the same in both appearances.
     static let hero = Color(red: 0.13, green: 0.23, blue: 0.20)
     static let heroSecondary = Color(red: 0.80, green: 0.87, blue: 0.80)
     static let heroLines = Color(red: 0.45, green: 0.58, blue: 0.50)
     static let steadyPill = Color(red: 0.85, green: 0.91, blue: 0.68)
     static let lowPill = Color(red: 0.98, green: 0.72, blue: 0.66)
     static let highPill = Color(red: 0.98, green: 0.84, blue: 0.58)
-    static let line = Color(red: 0.27, green: 0.47, blue: 0.36)
-    static let band = Color(red: 0.91, green: 0.94, blue: 0.87)
-    static let guide = Color(red: 0.70, green: 0.75, blue: 0.70)
-    static let sageTile = Color(red: 0.90, green: 0.92, blue: 0.86)
-    static let sandTile = Color(red: 0.94, green: 0.92, blue: 0.87)
-    static let segmentTrack = Color(red: 0.93, green: 0.94, blue: 0.91)
-    static let border = Color.black.opacity(0.08)
-    static let low = Color(red: 0.78, green: 0.30, blue: 0.24)
-    static let high = Color(red: 0.80, green: 0.52, blue: 0.12)
-    static let workout = Color(red: 0.22, green: 0.47, blue: 0.72)
+
+    private static func dynamic(light: (Double, Double, Double), dark: (Double, Double, Double)) -> Color {
+        Color(UIColor { traits in
+            let c = traits.userInterfaceStyle == .dark ? dark : light
+            return UIColor(red: c.0, green: c.1, blue: c.2, alpha: 1)
+        })
+    }
+}
+
+/// Fork: light, dark, or following the iPhone. The app's Info.plist pins light, so the choice is
+/// applied to each window, and "Automatic" reads the system setting from the screen.
+enum CalmAppearance: String, CaseIterable {
+    case automatic, light, dark
+
+    static let defaultsKey = "calmAppearance"
+
+    static var current: CalmAppearance {
+        CalmAppearance(rawValue: UserDefaults.standard.string(forKey: defaultsKey) ?? "") ?? .automatic
+    }
+
+    var title: String {
+        switch self {
+        case .automatic: return "Automatic"
+        case .light: return "Light"
+        case .dark: return "Dark"
+        }
+    }
+
+    /// The style to show now, resolving Automatic against the iPhone's setting.
+    static var resolvedStyle: UIUserInterfaceStyle {
+        switch current {
+        case .light: return .light
+        case .dark: return .dark
+        case .automatic: return UIScreen.main.traitCollection.userInterfaceStyle == .dark ? .dark : .light
+        }
+    }
+
+    static func apply() {
+        let style = resolvedStyle
+        for scene in UIApplication.shared.connectedScenes {
+            guard let windowScene = scene as? UIWindowScene else { continue }
+            for window in windowScene.windows where window.overrideUserInterfaceStyle != style {
+                window.overrideUserInterfaceStyle = style
+            }
+        }
+    }
+
+    private static var screenObservation: Any?
+
+    /// Re-applies on returning to the app, which covers switching appearance in Control Center
+    /// or Settings, and the automatic sunset change.
+    static func startFollowingSystem() {
+        guard screenObservation == nil else { return }
+        screenObservation = NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in apply() }
+    }
 }
 
 // MARK: - Activity items
@@ -347,7 +405,6 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
         }
         .scrollIndicators(.hidden)
         .background(CalmHomePalette.background.ignoresSafeArea())
-        .environment(\.colorScheme, .light)
         .onAppear { appeared = true }
         }
     }
@@ -936,7 +993,7 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
                         .padding(.vertical, 9)
                         .background(
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(isSelected ? Color.white : Color.clear)
+                                .fill(isSelected ? CalmHomePalette.card : Color.clear)
                                 .shadow(color: .black.opacity(isSelected ? 0.08 : 0), radius: 3, y: 1)
                         )
                         .contentShape(Rectangle())
@@ -967,7 +1024,7 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
                     .foregroundStyle(CalmHomePalette.secondaryInk)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 4)
-                    .background(Capsule().fill(Color.white.opacity(0.8)))
+                    .background(Capsule().fill(CalmHomePalette.card.opacity(0.85)))
             }
             .offset(y: -12)
             .padding(.trailing, 8)
@@ -1518,7 +1575,7 @@ struct CalmTrendChart: View {
                 PointMark(x: .value("Time", marker.date), y: .value("Glucose", marker.value))
                     .symbol {
                         ZStack {
-                            Circle().fill(Color.white)
+                            Circle().fill(CalmHomePalette.card)
                             Circle().strokeBorder(marker.isMeal ? CalmHomePalette.high : CalmHomePalette.workout, lineWidth: 1.5)
                             Image(systemName: marker.isMeal ? "fork.knife" : "figure.run")
                                 .font(.system(size: 9, weight: .semibold))
@@ -1557,7 +1614,7 @@ struct CalmTrendChart: View {
                             .foregroundStyle(CalmHomePalette.ink)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
-                            .background(RoundedRectangle(cornerRadius: 9).fill(Color.white).shadow(color: .black.opacity(0.12), radius: 4, y: 1))
+                            .background(RoundedRectangle(cornerRadius: 9).fill(CalmHomePalette.card).shadow(color: .black.opacity(0.12), radius: 4, y: 1))
                         }
                     }
             }
@@ -1670,7 +1727,7 @@ struct CalmTrendChart: View {
         .frame(width: 210, alignment: .leading)
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
-        .background(RoundedRectangle(cornerRadius: 12).fill(Color.white).shadow(color: .black.opacity(0.14), radius: 6, y: 2))
+        .background(RoundedRectangle(cornerRadius: 12).fill(CalmHomePalette.card).shadow(color: .black.opacity(0.14), radius: 6, y: 2))
     }
 
     /// Keep callouts inside the card: anchor them to the edge when the point is near one.

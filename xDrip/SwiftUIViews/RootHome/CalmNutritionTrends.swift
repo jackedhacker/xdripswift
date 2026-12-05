@@ -350,18 +350,21 @@ struct CalmLastMealStrip: View {
     let today: CalmTodayNutrition
     let openLog: (TreatmentEditorState) -> Void
 
+    @State private var showsExplainer = false
+
+    private func openMeal() {
+        if let meal = lastMeal.meal { openLog(.edit(meal.snapshot)) } else { openLog(.addMeal) }
+    }
+
     var body: some View {
         Button {
-            if let meal = lastMeal.meal { openLog(.edit(meal.snapshot)) } else { openLog(.addMeal) }
+            showsExplainer = true
         } label: {
             HStack(alignment: .center, spacing: 14) {
                 VStack(alignment: .leading, spacing: 3) {
                     if let meal = lastMeal.meal {
                         TimelineView(.periodic(from: .now, by: 60)) { context in
-                            Text("LAST MEAL · \(agoText(meal.snapshot.date, now: context.date))")
-                                .font(.system(size: 11, weight: .semibold))
-                                .tracking(1.2)
-                                .foregroundStyle(CalmHomePalette.heroSecondary.opacity(0.75))
+                            label("LAST MEAL · \(agoText(meal.snapshot.date, now: context.date))")
                         }
                         Text(meal.carbs > 0 ? "\(meal.title) · \(Int(meal.carbs.rounded())) g" : meal.title)
                             .font(.system(size: 17, weight: .semibold))
@@ -375,14 +378,11 @@ struct CalmLastMealStrip: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     } else {
-                        Text("LAST MEAL")
-                            .font(.system(size: 11, weight: .semibold))
-                            .tracking(1.2)
-                            .foregroundStyle(CalmHomePalette.heroSecondary.opacity(0.75))
+                        label("LAST MEAL")
                         Text("Nothing logged in the last day")
                             .font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(.white)
-                        Text("Tap to log a meal")
+                        Text("Tap for what goes here")
                             .font(.system(size: 13))
                             .foregroundStyle(CalmHomePalette.heroSecondary)
                     }
@@ -412,7 +412,27 @@ struct CalmLastMealStrip: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityHint(lastMeal.meal == nil ? "Log a meal" : "Open this meal")
+        .accessibilityHint("Explains this summary")
+        .sheet(isPresented: $showsExplainer) {
+            CalmLastMealExplainer(lastMeal: lastMeal, today: today) {
+                showsExplainer = false
+                // let the sheet finish closing before the editor opens
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { openMeal() }
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+    }
+
+    private func label(_ text: String) -> some View {
+        HStack(spacing: 5) {
+            Text(text)
+                .font(.system(size: 11, weight: .semibold))
+                .tracking(1.2)
+            Image(systemName: "info.circle")
+                .font(.system(size: 11, weight: .semibold))
+        }
+        .foregroundStyle(CalmHomePalette.heroSecondary.opacity(0.75))
     }
 
     private func agoText(_ date: Date, now: Date) -> String {
@@ -426,6 +446,72 @@ struct CalmLastMealStrip: View {
         case .high: return CalmHomePalette.highPill
         case .low: return CalmHomePalette.lowPill
         case .neutral: return CalmHomePalette.heroSecondary
+        }
+    }
+}
+
+/// What the last meal strip shows and why it replaced IOB / COB.
+struct CalmLastMealExplainer: View {
+    let lastMeal: CalmLastMeal
+    let today: CalmTodayNutrition
+    let openMeal: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    if let meal = lastMeal.meal {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(meal.title).font(.title3.weight(.semibold))
+                            Text("\(meal.snapshot.date.formatted(date: .omitted, time: .shortened))\(meal.carbs > 0 ? " · \(Int(meal.carbs.rounded())) g carbs" : "")")
+                                .foregroundStyle(.secondary)
+                            if let response = meal.response {
+                                Text(response.text).padding(.top, 2)
+                            }
+                        }
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(.secondarySystemBackground)))
+                    }
+
+                    item("fork.knife", "Last meal",
+                         "Your most recent meal from the past 24 hours, and how long ago you ate it.")
+                    item("chart.line.uptrend.xyaxis", "How your glucose answered",
+                         "Compares your reading when you ate with the highest one in the 3 hours after. Green means you stayed in range, amber means you went above your high line, and red means you dipped below your low line afterwards. Until 3 hours have passed it reads \"So far\".")
+                    item("sum", "Today",
+                         "Carbs and calories from meals logged since midnight. Calories come from photo or description estimates, or numbers you typed in.")
+                    item("syringe", "Why not IOB and COB?",
+                         "Insulin on board and carbs on board help people who dose insulin. With no insulin logged in the past week, IOB stays at zero and COB is only a model of digestion, so this space shows your meals instead. It switches back on its own if you log insulin or connect a pump or loop.")
+                }
+                .padding(20)
+            }
+            .navigationTitle("About this summary")
+            .navigationBarTitleDisplayMode(.inline)
+            .safeAreaInset(edge: .bottom) {
+                Button(action: openMeal) {
+                    Text(lastMeal.meal.map { "Open \($0.title)" } ?? "Log a meal")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(CalmHomePalette.line)
+                .padding(.horizontal, 20)
+                .padding(.bottom, 8)
+            }
+        }
+    }
+
+    private func item(_ symbol: String, _ title: String, _ text: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(CalmHomePalette.line)
+                .frame(width: 24)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.subheadline.weight(.semibold))
+                Text(text).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 }

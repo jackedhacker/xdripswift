@@ -6,12 +6,14 @@
 //  calories. The estimate only fills in the meal form; nothing is saved until the person saves.
 //
 
+import AVFoundation
 import CoreData
 import CryptoKit
 import Foundation
 import ImageIO
 import PhotosUI
 import Security
+import Speech
 import SwiftUI
 import UIKit
 
@@ -663,6 +665,134 @@ struct AIKeyLinkConfirmView: View {
     }
 }
 
+// MARK: - Voice
+
+/// Speech to text for the meal description, on the phone where supported.
+@MainActor final class MealDictation: ObservableObject {
+    @Published private(set) var isListening = false
+    @Published private(set) var errorText: String?
+
+    private let recognizer = SFSpeechRecognizer()
+    private let engine = AVAudioEngine()
+    private var request: SFSpeechAudioBufferRecognitionRequest?
+    private var task: SFSpeechRecognitionTask?
+    /// Text already in the field when listening started; speech is added after it.
+    private var prefix = ""
+
+    func toggle(text: Binding<String>) {
+        isListening ? stop() : start(text: text)
+    }
+
+    func start(text: Binding<String>) {
+        errorText = nil
+        SFSpeechRecognizer.requestAuthorization { status in
+            Task { @MainActor in
+                guard status == .authorized else {
+                    self.errorText = "Allow Speech Recognition for xDrip in Settings to describe meals by voice."
+                    return
+                }
+                let handle: (Bool) -> Void = { granted in
+                    Task { @MainActor in
+                        guard granted else {
+                            self.errorText = "Allow the microphone for xDrip in Settings to describe meals by voice."
+                            return
+                        }
+                        self.begin(text: text)
+                    }
+                }
+                if #available(iOS 17.0, *) {
+                    AVAudioApplication.requestRecordPermission(completionHandler: handle)
+                } else {
+                    AVAudioSession.sharedInstance().requestRecordPermission(handle)
+                }
+            }
+        }
+    }
+
+    private func begin(text: Binding<String>) {
+        guard let recognizer, recognizer.isAvailable else {
+            errorText = "Speech recognition isn't available right now."
+            return
+        }
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playAndRecord, mode: .measurement, options: [.mixWithOthers, .defaultToSpeaker])
+            try session.setActive(true, options: .notifyOthersOnDeactivation)
+
+            let request = SFSpeechAudioBufferRecognitionRequest()
+            request.shouldReportPartialResults = true
+            if recognizer.supportsOnDeviceRecognition { request.requiresOnDeviceRecognition = true }
+            self.request = request
+
+            let current = text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            prefix = current.isEmpty ? "" : current + " "
+
+            let input = engine.inputNode
+            input.removeTap(onBus: 0)
+            input.installTap(onBus: 0, bufferSize: 1024, format: input.outputFormat(forBus: 0)) { buffer, _ in
+                request.append(buffer)
+            }
+            engine.prepare()
+            try engine.start()
+            isListening = true
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+
+            task = recognizer.recognitionTask(with: request) { [weak self] result, error in
+                Task { @MainActor in
+                    guard let self else { return }
+                    if let result {
+                        text.wrappedValue = self.prefix + result.bestTranscription.formattedString
+                        if result.isFinal { self.stop() }
+                    }
+                    if error != nil { self.stop() }
+                }
+            }
+        } catch {
+            errorText = "Couldn't start the microphone."
+            stop()
+        }
+    }
+
+    func stop() {
+        guard isListening || task != nil else { return }
+        engine.stop()
+        engine.inputNode.removeTap(onBus: 0)
+        request?.endAudio()
+        task?.cancel()
+        request = nil
+        task = nil
+        isListening = false
+        // hand the audio session back to the way xDrip plays alerts
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, options: .mixWithOthers)
+    }
+}
+
+/// Full-screen view of a meal photo.
+struct MealPhotoViewer: View {
+    let image: UIImage
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Color.black.ignoresSafeArea()
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFit()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Button { dismiss() } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 30))
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(.white, .white.opacity(0.25))
+            }
+            .padding()
+            .accessibilityLabel("Close")
+        }
+        .onTapGesture { dismiss() }
+    }
+}
+
 // MARK: - Meal form section
 
 /// Top of the meal form: take or choose a photo, then show Claude's estimate.
@@ -685,6 +815,8 @@ struct MealPhotoSection: View {
     @State private var pendingCaptureDate: Date?
     /// Description the current estimate was made with, to offer re-estimating after edits.
     @State private var estimatedDetails: String?
+    @StateObject private var dictation = MealDictation()
+    @State private var showsFullPhoto = false
 
     private var trimmedDetails: String { details.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var canEstimate: Bool { (pendingJPEG != nil || image != nil || !trimmedDetails.isEmpty) && !isAnalyzing }
@@ -701,11 +833,15 @@ struct MealPhotoSection: View {
             if image != nil || isAnalyzing || estimate != nil || errorText != nil {
                 HStack(alignment: .top, spacing: 12) {
                     if let image {
-                        Image(uiImage: image)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: 76, height: 76)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        Button { showsFullPhoto = true } label: {
+                            Image(uiImage: image)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: 76, height: 76)
+                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Show photo")
                     }
                     VStack(alignment: .leading, spacing: 4) {
                         if isAnalyzing {
@@ -724,9 +860,29 @@ struct MealPhotoSection: View {
                 .padding(.vertical, 4)
             }
 
-            TextField("Describe it (optional): ate half, dressing on the side, oat milk…", text: $details, axis: .vertical)
-                .lineLimit(1...4)
-                .textInputAutocapitalization(.sentences)
+            HStack(alignment: .top, spacing: 8) {
+                TextField("Describe it (optional): ate half, dressing on the side, oat milk…", text: $details, axis: .vertical)
+                    .lineLimit(1...5)
+                    .textInputAutocapitalization(.sentences)
+                Button {
+                    dictation.toggle(text: $details)
+                } label: {
+                    Image(systemName: dictation.isListening ? "stop.circle.fill" : "mic.fill")
+                        .font(.system(size: dictation.isListening ? 24 : 18))
+                        .foregroundStyle(dictation.isListening ? Color(.systemRed) : ConstantsGlucoseChart.carbsTreatmentColor)
+                        .frame(width: 30, height: 26)
+                        .symbolEffectIfAvailable(isActive: dictation.isListening)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(dictation.isListening ? "Stop listening" : "Describe by voice")
+            }
+            if dictation.isListening {
+                Text("Listening… tap stop when you're done.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            } else if let error = dictation.errorText {
+                Text(error).font(.footnote).foregroundStyle(Color(.systemOrange))
+            }
 
             HStack(spacing: 10) {
                 if UIImagePickerController.isSourceTypeAvailable(.camera) {
@@ -763,6 +919,10 @@ struct MealPhotoSection: View {
             MealCameraPicker { picked in use(picked, captureDate: nil) }
                 .ignoresSafeArea()
         }
+        .fullScreenCover(isPresented: $showsFullPhoto) {
+            if let image { MealPhotoViewer(image: image) }
+        }
+        .onDisappear { dictation.stop() }
         .sheet(isPresented: $showsKeySheet) {
             MealAISettingsSheet(onSaved: analyzePending)
         }
@@ -809,6 +969,7 @@ struct MealPhotoSection: View {
     }
 
     private func analyzePending() {
+        dictation.stop()
         // a photo kept from an earlier save can be re-estimated too
         if pendingJPEG == nil, let image { pendingJPEG = MealPhotoAnalyzer.preparedJPEG(from: image) }
         let jpeg = pendingJPEG
@@ -839,6 +1000,19 @@ struct MealPhotoSection: View {
                     if case MealPhotoError.badKey = error { showsKeySheet = true }
                 }
             }
+        }
+    }
+}
+
+
+private extension View {
+    /// Pulses the mic while listening (iOS 17+).
+    @ViewBuilder
+    func symbolEffectIfAvailable(isActive: Bool) -> some View {
+        if #available(iOS 17.0, *) {
+            self.symbolEffect(.pulse, isActive: isActive)
+        } else {
+            self
         }
     }
 }

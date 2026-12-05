@@ -91,6 +91,7 @@ struct RootHomeView: View {
     @State private var calmSpike: CalmSpikePrompt?
     @State private var calmExcursions: CalmExcursionSummary?
     @State private var calmToday = CalmTodayNutrition()
+    @State private var calmNutrition: CalmNutritionHistory?
     @AppStorage("calmExcursionDays") private var calmExcursionDays = 7
     @State private var calmLogEditorState: TreatmentEditorState?
     @State private var calmWeek: [CalmDaySummary] = []
@@ -353,6 +354,7 @@ struct RootHomeView: View {
             },
             excursions: calmExcursions,
             today: calmToday,
+            nutrition: calmNutrition,
             excursionDays: $calmExcursionDays,
             banner: {
                 if let issue = sensorHealthIssueManager.visibleIssue {
@@ -419,6 +421,7 @@ struct RootHomeView: View {
         calmChartMarkers = CalmChartMarker.load(coreDataManager: coreDataManager)
         calmSpike = CalmSpikePrompt.find(coreDataManager: coreDataManager, markers: calmChartMarkers)
         calmToday = CalmTodayNutrition.load(coreDataManager: coreDataManager)
+        calmNutrition = CalmNutritionHistory.load(coreDataManager: coreDataManager)
         reloadCalmExcursions()
         calmWeek = CalmDaySummary.load(coreDataManager: coreDataManager)
     }

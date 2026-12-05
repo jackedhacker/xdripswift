@@ -108,6 +108,8 @@ struct CalmChartMarker: Identifiable {
     let response: LogGlucoseResponse?
     /// Workouts only: how long it lasted, so the chart can show the whole stretch.
     var durationMinutes: Double? = nil
+    /// For opening the entry when its dot is tapped.
+    var snapshot: TreatmentSnapshot? = nil
 
     var endDate: Date? {
         guard let durationMinutes, durationMinutes > 0 else { return nil }
@@ -130,7 +132,8 @@ struct CalmChartMarker: Identifiable {
                 title: LogEntryText.title(type: $0.treatmentType, notes: $0.notes),
                 amount: LogEntryText.amount(type: $0.treatmentType, value: $0.value),
                 response: LogGlucoseResponse.compute(type: $0.treatmentType, date: $0.date, value: $0.value, readings: readings),
-                durationMinutes: $0.treatmentType == .Exercise ? $0.value : nil
+                durationMinutes: $0.treatmentType == .Exercise ? $0.value : nil,
+                snapshot: TreatmentSnapshot(treatmentEntry: $0)
             )
         }
     }
@@ -300,6 +303,7 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
     var showChartAt: (Date) -> Void = { _ in }
     var excursions: CalmExcursionSummary? = nil
     var today = CalmTodayNutrition()
+    var nutrition: CalmNutritionHistory? = nil
     @Binding var excursionDays: Int
     @ViewBuilder let banner: () -> Banner
     @ViewBuilder let therapy: () -> Therapy
@@ -333,6 +337,7 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
                     })
                     .calmEntrance(4, appeared)
                 }
+                if let nutrition, nutrition.hasMeals { CalmNutritionCard(history: nutrition).calmEntrance(5, appeared) }
                 if showsSensor && !sensor.title.isEmpty { sensorCard.calmEntrance(5, appeared) }
                 activityLog.calmEntrance(6, appeared)
             }
@@ -539,6 +544,9 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
                 selectedDate: $selectedChartDate,
                 onPan: panChart,
                 onPanEnded: endPanChart,
+                onOpenMarker: { marker in
+                    if let snapshot = marker.snapshot { openLog(.edit(snapshot)) }
+                },
                 onDoubleTap: { date in
                     // snap to 5 minutes, never in the future
                     logAtDate = min(Date(timeIntervalSince1970: (date.timeIntervalSince1970 / 300).rounded() * 300), Date())
@@ -1390,6 +1398,8 @@ struct CalmTrendChart: View {
     var onPan: ((CGFloat, Date, CGFloat) -> Void)? = nil
     /// Drag released: translation, velocity, plot width.
     var onPanEnded: ((CGFloat, CGFloat, CGFloat) -> Void)? = nil
+    /// Tap on a meal or workout dot: open that entry.
+    var onOpenMarker: ((CalmChartMarker) -> Void)? = nil
     /// Double tap: the time under the finger, to log a meal or workout there.
     var onDoubleTap: ((Date) -> Void)? = nil
 
@@ -1604,7 +1614,15 @@ struct CalmTrendChart: View {
                         }
                     },
                     onTap: { location in
-                        select(atX: location.x - plot.origin.x, proxy: proxy, points: points)
+                        let point = CGPoint(x: location.x - plot.origin.x, y: location.y - plot.origin.y)
+                        if let marker = tappedMarker(at: point, proxy: proxy, points: points), let onOpenMarker {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            selectedDate = nil
+                            selectedMarkerID = nil
+                            onOpenMarker(marker)
+                        } else {
+                            select(atX: point.x, proxy: proxy, points: points)
+                        }
                     },
                     onDoubleTap: { location in
                         guard let onDoubleTap, let date: Date = proxy.value(atX: location.x - plot.origin.x) else { return }
@@ -1739,6 +1757,17 @@ struct CalmTrendChart: View {
             selectedDate = picked
             if marker == nil { UISelectionFeedbackGenerator().selectionChanged() }
         }
+    }
+
+    /// The meal or workout whose dot is under the finger (within a fingertip of it).
+    private func tappedMarker(at point: CGPoint, proxy: ChartProxy, points: [Point]) -> CalmChartMarker? {
+        let hits = visibleMarkers(points: points).compactMap { placed -> (String, CGFloat)? in
+            guard let x = proxy.position(forX: placed.date), let y = proxy.position(forY: placed.value) else { return nil }
+            let distance = hypot(x - point.x, y - point.y)
+            return distance <= 26 ? (placed.id, distance) : nil
+        }
+        guard let nearest = hits.min(by: { $0.1 < $1.1 }) else { return nil }
+        return markers.first { $0.id == nearest.0 }
     }
 
     /// Tap: pick the reading (or the meal or workout) under the finger; tapping it again clears it.

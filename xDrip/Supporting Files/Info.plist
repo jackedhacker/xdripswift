@@ -87,6 +87,10 @@
 	<string>To create events with BG reading values, so that they can be viewed on Apple Watch and CarPlay</string>
 	<key>NSCalendarsUsageDescription</key>
 	<string>To create events with BG reading values, so that they can be viewed on Apple Watch and CarPlay</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>xDrip4iOS listens only while you describe a meal by voice.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Turns what you say about a meal into text for its estimate.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>xDrip4iOS uses the camera to scan Dexcom sensor labels and to photograph meals for carb estimates.</string>
 	<key>NSContactsUsageDescription</key>

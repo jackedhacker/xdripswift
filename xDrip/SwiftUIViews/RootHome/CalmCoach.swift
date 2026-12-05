@@ -10,6 +10,7 @@
 //  - replies are asked to be short, and long conversations are nudged to start fresh.
 //
 
+import PhotosUI
 import SwiftUI
 
 // MARK: - Data summary
@@ -160,6 +161,12 @@ struct CalmCoachMessage: Codable, Identifiable, Equatable {
     /// Exactly what was sent or received, so the transcript replays unchanged (and stays cached).
     let text: String
     var date = Date()
+    /// A photo sent with the question, stored beside the conversations.
+    var imageFile: String? = nil
+
+    var image: UIImage? { imageFile.flatMap(CalmCoachStore.image(named:)) }
+    /// The JPEG as sent, read back for each turn so the transcript stays identical.
+    var imageData: Data? { imageFile.flatMap(CalmCoachStore.imageData(named:)) }
 }
 
 struct CalmCoachConversation: Codable, Identifiable, Equatable {
@@ -198,7 +205,31 @@ enum CalmCoachStore {
         if let data = try? JSONEncoder().encode(Array(conversations.prefix(40))) { try? data.write(to: url, options: .atomic) }
     }
 
+    private static var imageDirectory: URL { url.deletingLastPathComponent() }
+
+    /// Saves a photo for a question and returns its file name.
+    static func saveImage(_ jpeg: Data) -> String? {
+        let name = UUID().uuidString + ".jpg"
+        do {
+            try jpeg.write(to: imageDirectory.appendingPathComponent(name), options: .atomic)
+            return name
+        } catch {
+            return nil
+        }
+    }
+
+    static func imageData(named name: String) -> Data? {
+        try? Data(contentsOf: imageDirectory.appendingPathComponent(name))
+    }
+
+    static func image(named name: String) -> UIImage? {
+        imageData(named: name).flatMap(UIImage.init(data:))
+    }
+
     static func delete(_ conversation: CalmCoachConversation) {
+        for file in conversation.messages.compactMap(\.imageFile) {
+            try? FileManager.default.removeItem(at: imageDirectory.appendingPathComponent(file))
+        }
         let conversations = all().filter { $0.id != conversation.id }
         if let data = try? JSONEncoder().encode(conversations) { try? data.write(to: url, options: .atomic) }
     }
@@ -277,6 +308,12 @@ enum CalmCoachClient {
         paragraphs, under about 180 words, unless they ask for more. Use plain language and their \
         glucose unit. If the data doesn't show something, say so rather than guessing.
 
+        They may attach a photo: a meal, a menu, a nutrition label, a drink, a grocery shelf, or a \
+        lab report. Look at it carefully and answer with their data in mind, for example which menu \
+        items are likely gentlest for them, or how a label's carbs and fiber compare with meals that \
+        suited them. For lab reports, explain the numbers in plain words and how they relate to \
+        their goals, without diagnosing.
+
         Don't give insulin or medication dosing advice, don't diagnose, and suggest their clinician \
         for anything medical, for symptoms, or for lows that worry them.
 
@@ -331,10 +368,18 @@ enum CalmCoachClient {
     }
 
     private static func claude(_ conversation: CalmCoachConversation, key: String) async throws -> String {
-        var messages: [[String: Any]] = conversation.messages.map { ["role": $0.role.rawValue, "content": $0.text] }
+        var messages: [[String: Any]] = conversation.messages.map { message in
+            var content: [[String: Any]] = []
+            if let jpeg = message.imageData {
+                content.append(["type": "image", "source": ["type": "base64", "media_type": "image/jpeg", "data": jpeg.base64EncodedString()]])
+            }
+            content.append(["type": "text", "text": message.text])
+            return ["role": message.role.rawValue, "content": content]
+        }
         // cache everything up to and including the newest question; the next turn reads it back
-        if var last = messages.last, let text = last["content"] as? String {
-            last["content"] = [["type": "text", "text": text, "cache_control": ["type": "ephemeral"]]]
+        if var last = messages.last, var content = last["content"] as? [[String: Any]], !content.isEmpty {
+            content[content.count - 1]["cache_control"] = ["type": "ephemeral"]
+            last["content"] = content
             messages[messages.count - 1] = last
         }
         let body: [String: Any] = [
@@ -373,7 +418,13 @@ enum CalmCoachClient {
     private static func openAI(_ conversation: CalmCoachConversation, key: String) async throws -> String {
         // OpenAI caches a repeated prompt prefix on its own
         var messages: [[String: Any]] = [["role": "system", "content": instructions(goalUnits: goalUnits) + "\n\n" + conversation.context]]
-        messages += conversation.messages.map { ["role": $0.role.rawValue, "content": $0.text] }
+        messages += conversation.messages.map { message -> [String: Any] in
+            guard let jpeg = message.imageData else { return ["role": message.role.rawValue, "content": message.text] }
+            return ["role": message.role.rawValue, "content": [
+                ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64," + jpeg.base64EncodedString(), "detail": "high"]],
+                ["type": "text", "text": message.text],
+            ]]
+        }
         let body: [String: Any] = [
             "model": MealPhotoAnalyzer.openAIModel,
             "max_completion_tokens": 8000,
@@ -433,6 +484,11 @@ struct CalmCoachView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var conversation: CalmCoachConversation?
     @State private var input = ""
+    @State private var attachment: UIImage?
+    @State private var showsCamera = false
+    @State private var showsLibrary = false
+    @State private var libraryItem: PhotosPickerItem?
+    @State private var viewedImage: CalmViewedImage?
     @State private var isSending = false
     @State private var errorText: String?
     @State private var showsHistory = false
@@ -442,6 +498,11 @@ struct CalmCoachView: View {
     @State private var goals: [CalmGoalProgress] = []
     @StateObject private var dictation = MealDictation()
     @FocusState private var inputFocused: Bool
+
+    private static let photoStarters = [
+        "Snap a menu: what should I order?",
+        "Snap a nutrition label: is this a good choice for me?",
+    ]
 
     private static let starters = [
         "What should I eat for lunch?",
@@ -512,6 +573,23 @@ struct CalmCoachView: View {
             .sheet(isPresented: $showsKeySheet) {
                 MealAISettingsSheet(onSaved: { Task { await requestReply() } })
             }
+            .fullScreenCover(isPresented: $showsCamera) {
+                MealCameraPicker { picked in attachment = picked }
+                    .ignoresSafeArea()
+            }
+            .photosPicker(isPresented: $showsLibrary, selection: $libraryItem, matching: .images)
+            .onChange(of: libraryItem) { item in
+                guard let item else { return }
+                Task {
+                    if let data = try? await item.loadTransferable(type: Data.self), let picked = UIImage(data: data) {
+                        await MainActor.run { attachment = picked }
+                    }
+                    await MainActor.run { libraryItem = nil }
+                }
+            }
+            .fullScreenCover(item: $viewedImage) { item in
+                MealPhotoViewer(image: item.image)
+            }
         }
         .onAppear(perform: start)
         .onDisappear {
@@ -547,6 +625,22 @@ struct CalmCoachView: View {
                 }
                 .buttonStyle(.plain)
             }
+            ForEach(Self.photoStarters, id: \.self) { starter in
+                Button {
+                    // the question goes in the box; the camera (or library) opens for the photo
+                    input = starter.components(separatedBy: ": ").last ?? ""
+                    if UIImagePickerController.isSourceTypeAvailable(.camera) { showsCamera = true } else { showsLibrary = true }
+                } label: {
+                    HStack {
+                        Image(systemName: "camera").foregroundStyle(CalmHomePalette.line)
+                        Text(starter).foregroundStyle(.primary)
+                        Spacer()
+                    }
+                    .padding(12)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(.secondarySystemBackground)))
+                }
+                .buttonStyle(.plain)
+            }
             Text("Not medical advice. Ask your clinician about medication and symptoms.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -558,11 +652,24 @@ struct CalmCoachView: View {
         if message.role == .user {
             HStack {
                 Spacer(minLength: 48)
-                Text(message.text)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .foregroundStyle(.white)
-                    .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(CalmHomePalette.hero))
+                VStack(alignment: .trailing, spacing: 6) {
+                    if let image = message.image {
+                        Button { viewedImage = CalmViewedImage(image: image) } label: {
+                            Image(uiImage: image)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: 180, height: 180)
+                                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Show photo")
+                    }
+                    Text(message.text)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .foregroundStyle(.white)
+                        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(CalmHomePalette.hero))
+                }
             }
         } else {
             let parts = CalmCoachGoalSuggestion.split(message.text)
@@ -618,8 +725,36 @@ struct CalmCoachView: View {
             } else if let error = dictation.errorText {
                 Text(error).font(.footnote).foregroundStyle(Color(.systemOrange))
             }
+            if let attachment {
+                HStack(spacing: 10) {
+                    Image(uiImage: attachment)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 56, height: 56)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    Text("Photo attached").font(.footnote).foregroundStyle(.secondary)
+                    Spacer()
+                    Button { self.attachment = nil } label: {
+                        Image(systemName: "xmark.circle.fill").font(.system(size: 20)).foregroundStyle(.secondary)
+                    }
+                    .accessibilityLabel("Remove photo")
+                }
+                .padding(.horizontal, 4)
+            }
             HStack(alignment: .bottom, spacing: 8) {
-                TextField("Ask Kelex about food, patterns or goals", text: $input, axis: .vertical)
+                Menu {
+                    if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                        Button { showsCamera = true } label: { Label("Take photo", systemImage: "camera") }
+                    }
+                    Button { showsLibrary = true } label: { Label("Choose photo", systemImage: "photo.on.rectangle") }
+                } label: {
+                    Image(systemName: "photo.badge.plus")
+                        .font(.system(size: 20))
+                        .foregroundStyle(CalmHomePalette.line)
+                        .frame(width: 36, height: 40)
+                }
+                .accessibilityLabel("Add a photo")
+                TextField(attachment == nil ? "Ask Kelex about food, patterns or goals" : "Ask about this photo", text: $input, axis: .vertical)
                     .lineLimit(1...5)
                     .focused($inputFocused)
                     .padding(.horizontal, 14)
@@ -646,7 +781,7 @@ struct CalmCoachView: View {
         .background(.bar)
     }
 
-    private var canSend: Bool { !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isSending }
+    private var canSend: Bool { (!input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || attachment != nil) && !isSending }
 
     private func start() {
         guard conversation == nil else { return }
@@ -681,11 +816,17 @@ struct CalmCoachView: View {
     }
 
     private func send(_ text: String) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !isSending else { return }
+        var trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty || attachment != nil, !isSending else { return }
         dictation.stop()
         if conversation == nil { startNew() }
-        conversation?.messages.append(CalmCoachMessage(role: .user, text: trimmed))
+        var imageFile: String?
+        if let attachment, let jpeg = MealPhotoAnalyzer.preparedJPEG(from: attachment, maxDimension: 1024) {
+            imageFile = CalmCoachStore.saveImage(jpeg)
+            if trimmed.isEmpty { trimmed = "What can you tell me about this, for me?" }
+        }
+        conversation?.messages.append(CalmCoachMessage(role: .user, text: trimmed, imageFile: imageFile))
+        attachment = nil
         input = ""
         inputFocused = false
         Task { await requestReply() }
@@ -764,4 +905,9 @@ struct KelexAvatar: View {
             .frame(width: size, height: size)
             .accessibilityHidden(true)
     }
+}
+
+struct CalmViewedImage: Identifiable {
+    let id = UUID()
+    let image: UIImage
 }

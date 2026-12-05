@@ -278,6 +278,7 @@
 		4B0C00252F3B000100000001 /* DexcomG6SensorLabelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B0C00242F3B000100000001 /* DexcomG6SensorLabelTests.swift */; };
 		4C1000012F64000100000001 /* TreatmentsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C1000022F64000100000001 /* TreatmentsView.swift */; };
 		4E0A10011FF8000100000001 /* LogEntryViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E0A10021FF8000100000001 /* LogEntryViews.swift */; };
+		4E0A1005000000000000001F /* CalmQuickLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E0A1005000000000000001E /* CalmQuickLog.swift */; };
 		4E0A10050000000000000013 /* MealPhoto.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E0A10050000000000000012 /* MealPhoto.swift */; };
 		4C1000032F64000100000001 /* TreatmentEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C1000042F64000100000001 /* TreatmentEditorView.swift */; };
 		4C1000062F64000100000001 /* TreatmentsViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C1000072F64000100000001 /* TreatmentsViewModel.swift */; };
@@ -1292,6 +1293,7 @@
 		4B0C00242F3B000100000001 /* DexcomG6SensorLabelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DexcomG6SensorLabelTests.swift; sourceTree = "<group>"; };
 		4C1000022F64000100000001 /* TreatmentsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TreatmentsView.swift; sourceTree = "<group>"; };
 		4E0A10021FF8000100000001 /* LogEntryViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogEntryViews.swift; sourceTree = "<group>"; };
+		4E0A1005000000000000001E /* CalmQuickLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalmQuickLog.swift; sourceTree = "<group>"; };
 		4E0A10050000000000000012 /* MealPhoto.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MealPhoto.swift; sourceTree = "<group>"; };
 		4C1000042F64000100000001 /* TreatmentEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TreatmentEditorView.swift; sourceTree = "<group>"; };
 		4C1000072F64000100000001 /* TreatmentsViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TreatmentsViewModel.swift; sourceTree = "<group>"; };
@@ -2728,6 +2730,7 @@
 			isa = PBXGroup;
 			children = (
 				4E0A10021FF8000100000001 /* LogEntryViews.swift */,
+				4E0A1005000000000000001E /* CalmQuickLog.swift */,
 				4E0A10050000000000000012 /* MealPhoto.swift */,
 				4C1000042F64000100000001 /* TreatmentEditorView.swift */,
 				4C1000092F64000100000001 /* TreatmentEditorViewModel.swift */,
@@ -5183,6 +5186,7 @@
 				4C20000C2F65000100000001 /* TransmitterReadSuccessView.swift in Sources */,
 				4C1000082F64000100000001 /* TreatmentEditorViewModel.swift in Sources */,
 				4E0A10011FF8000100000001 /* LogEntryViews.swift in Sources */,
+				4E0A1005000000000000001F /* CalmQuickLog.swift in Sources */,
 				4E0A10050000000000000013 /* MealPhoto.swift in Sources */,
 				4C1000032F64000100000001 /* TreatmentEditorView.swift in Sources */,
 				4C1000062F64000100000001 /* TreatmentsViewModel.swift in Sources */,

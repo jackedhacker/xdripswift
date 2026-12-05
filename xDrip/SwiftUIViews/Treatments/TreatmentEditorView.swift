@@ -20,18 +20,23 @@ struct TreatmentEditorContainerView: View {
         NavigationStack {
             switch editorState {
             case .add:
-                LogAddChooserView(
+                CalmQuickLogView(
                     coreDataManager: coreDataManager,
                     onSave: onSave,
                     onCancel: onCancel,
-                    moreDestination: { treatmentType in
-                        AnyView(TreatmentEditorScreen(
-                            coreDataManager: coreDataManager,
-                            treatmentToEdit: nil,
-                            initialType: treatmentType,
-                            onSave: onSave
-                        ))
-                    }
+                    moreOptions: AnyView(LogAddChooserView(
+                        coreDataManager: coreDataManager,
+                        onSave: onSave,
+                        onCancel: onCancel,
+                        moreDestination: { treatmentType in
+                            AnyView(TreatmentEditorScreen(
+                                coreDataManager: coreDataManager,
+                                treatmentToEdit: nil,
+                                initialType: treatmentType,
+                                onSave: onSave
+                            ))
+                        }
+                    ))
                 )
             case .addMeal:
                 LogEntryEditorView(coreDataManager: coreDataManager, kind: .meal, entry: nil, onSave: onSave, onCancel: onCancel)

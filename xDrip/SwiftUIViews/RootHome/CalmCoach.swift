@@ -808,37 +808,25 @@ struct CalmCoachView: View {
     private func log(_ item: CalmCoachLogSuggestion, from message: CalmCoachMessage) {
         guard let index = conversation?.messages.firstIndex(where: { $0.id == message.id }) else { return }
         let kind = item.logKind
-        let date = min(Date(), message.date.addingTimeInterval(-(item.minutes_ago ?? 0) * 60))
-        let value = kind == .workout ? max(1, min(item.minutes ?? 30, 24 * 60)) : max(0, item.carbs_g ?? 0)
-        let entry = TreatmentEntry(
-            date: date,
-            value: value,
-            treatmentType: kind.treatmentType,
-            nightscoutEventType: nil,
-            enteredBy: ConstantsHomeView.applicationName,
-            notes: item.name,
-            nsManagedObjectContext: coreDataManager.mainManagedObjectContext
+        var draft = CalmLogDraft(
+            kind: kind,
+            name: item.name,
+            date: min(Date(), message.date.addingTimeInterval(-(item.minutes_ago ?? 0) * 60)),
+            amount: kind == .workout ? (item.minutes ?? 30) : (item.carbs_g ?? 0)
         )
-        guard coreDataManager.saveChanges() else {
+        draft.calories = item.calories_kcal
+        draft.protein = item.protein_g
+        draft.fat = item.fat_g
+        draft.fiber = item.fiber_g
+        draft.details = "Logged with Kelex"
+        let photo = index > 0 ? conversation?.messages[index - 1].imageData : nil
+        guard CalmLogWriter.save(draft, photo: kind.isFood ? photo : nil, coreDataManager: coreDataManager) != nil else {
             errorText = "Couldn't save that entry. Try again."
             return
-        }
-        if kind.isFood {
-            var nutrition = MealNutrition()
-            nutrition.calories = item.calories_kcal
-            nutrition.protein = item.protein_g
-            nutrition.fat = item.fat_g
-            nutrition.fiber = item.fiber_g
-            nutrition.isDrink = kind == .drink ? true : nil
-            nutrition.details = "Logged with Kelex"
-            let photo = index > 0 ? conversation?.messages[index - 1].imageData : nil
-            MealNutritionStore.save(nutrition, photo: photo, for: entry.objectID)
         }
         conversation?.messages[index].logged = true
         if let conversation { CalmCoachStore.save(conversation) }
         UINotificationFeedbackGenerator().notificationOccurred(.success)
-        LogEntryEditorView.requestNightscoutSync()
-        NotificationCenter.default.post(name: CalmCoachStore.didLogNotification, object: nil)
     }
 
     private func goalButton(_ suggestion: CalmCoachGoalSuggestion, messageID: UUID) -> some View {

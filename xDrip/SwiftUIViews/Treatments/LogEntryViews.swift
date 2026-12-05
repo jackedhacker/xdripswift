@@ -405,6 +405,9 @@ struct LogEntryEditorView: View {
     @State private var templateNutrition: MealNutrition?
     @State private var copiedFrom: String?
     private let template: TreatmentSnapshot?
+    /// Filled in from Quick Log, to adjust before saving.
+    private let draft: CalmLogDraft?
+    private let draftPhoto: UIImage?
     @State private var showsDeleteConfirmation = false
     @FocusState private var focusedField: Field?
     // fork: meal photo, Claude's estimate, and the extra nutrition kept beside the entry
@@ -431,9 +434,11 @@ struct LogEntryEditorView: View {
     private static let workoutMinutes = [15, 30, 45, 60, 90]
     private let log = OSLog(subsystem: ConstantsLog.subSystem, category: ConstantsLog.categoryApplicationDataTreatments)
 
-    init(coreDataManager: CoreDataManager, kind: LogEntryKind, entry: TreatmentEntry?, initialDate: Date? = nil, template: TreatmentSnapshot? = nil, onSave: @escaping () -> Void, onCancel: (() -> Void)?) {
+    init(coreDataManager: CoreDataManager, kind: LogEntryKind, entry: TreatmentEntry?, initialDate: Date? = nil, template: TreatmentSnapshot? = nil, draft: CalmLogDraft? = nil, draftPhoto: UIImage? = nil, onSave: @escaping () -> Void, onCancel: (() -> Void)?) {
         self.coreDataManager = coreDataManager
         self.template = template
+        self.draft = draft
+        self.draftPhoto = draftPhoto
         self.kind = kind
         self.entry = entry
         self.onSave = onSave
@@ -454,6 +459,26 @@ struct LogEntryEditorView: View {
         _sugarText = State(initialValue: format(stored?.sugar))
         _mealDetails = State(initialValue: stored?.details ?? "")
         _mealPhoto = State(initialValue: entry.flatMap { MealNutritionStore.photo(for: $0.objectID) })
+        if let draft {
+            let format: (Double?) -> String = { $0.map { String(Int($0.rounded())) } ?? "" }
+            _name = State(initialValue: draft.name)
+            _amountText = State(initialValue: draft.amount > 0 ? draft.amount.stringWithoutTrailingZeroes : "")
+            _date = State(initialValue: draft.date)
+            _caloriesText = State(initialValue: format(draft.calories))
+            _proteinText = State(initialValue: format(draft.protein))
+            _fatText = State(initialValue: format(draft.fat))
+            _saturatedFatText = State(initialValue: format(draft.saturatedFat))
+            _cholesterolText = State(initialValue: format(draft.cholesterol))
+            _sodiumText = State(initialValue: format(draft.sodium))
+            _fiberText = State(initialValue: format(draft.fiber))
+            _sugarText = State(initialValue: format(draft.sugar))
+            _mealDetails = State(initialValue: draft.details ?? "")
+            _mealPhoto = State(initialValue: draftPhoto)
+            var nutrition = MealNutrition()
+            nutrition.items = draft.items
+            nutrition.estimateVersion = draft.isFullEstimate ? MealPhotoAnalyzer.estimateVersion : nil
+            _templateNutrition = State(initialValue: nutrition)
+        }
     }
 
     private var isEditing: Bool { entry != nil }
@@ -480,7 +505,7 @@ struct LogEntryEditorView: View {
     var body: some View {
         Form {
             if kind.isFood {
-                if !isEditing && trimmedName.isEmpty && mealPhoto == nil && amountText.isEmpty && !pastMeals.isEmpty {
+                if !isEditing && draft == nil && trimmedName.isEmpty && mealPhoto == nil && amountText.isEmpty && !pastMeals.isEmpty {
                     CalmHaveItAgainSection(groups: pastMeals, pick: applyPastMeal)
                 }
                 MealPhotoSection(image: $mealPhoto, estimate: $mealEstimate, details: $mealDetails, hint: trimmedName, onEstimate: applyEstimate)
@@ -545,7 +570,7 @@ struct LogEntryEditorView: View {
                         if let past = pastMeals.flatMap(\.meals).first(where: { $0.snapshot.objectID == template.objectID }) {
                             applyPastMeal(past)
                         }
-                    } else if template == nil && pastMeals.isEmpty {
+                    } else if template == nil && draft == nil && pastMeals.isEmpty {
                         // with past meals listed, keep the keyboard down so they stay in view
                         focusedField = .name
                     }

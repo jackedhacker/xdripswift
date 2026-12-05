@@ -424,10 +424,27 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
             }
             .padding(.horizontal, 20)
             .padding(.top, 8)
-            .padding(.bottom, 32)
+            // room for the floating Log button
+            .padding(.bottom, 96)
         }
         .scrollIndicators(.hidden)
         .background(CalmHomePalette.background.ignoresSafeArea())
+        .overlay(alignment: .bottomTrailing) {
+            // Quick Log from anywhere on the page
+            Button { openLog(.add) } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 24, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 58, height: 58)
+                    .background(Circle().fill(CalmHomePalette.hero))
+                    .overlay(Circle().strokeBorder(CalmHomePalette.heroLines.opacity(0.6), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.25), radius: 10, y: 4)
+            }
+            .buttonStyle(.plain)
+            .padding(.trailing, 20)
+            .padding(.bottom, 16)
+            .accessibilityLabel("Log a meal, drink or workout")
+        }
         .onAppear { appeared = true }
         }
     }
@@ -1276,13 +1293,7 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                 Spacer(minLength: 8)
-                Menu {
-                    Button { openLog(.addMeal) } label: { Label("Meal", systemImage: "fork.knife") }
-                    Button { openLog(.addDrink) } label: { Label("Drink", systemImage: LogEntryKind.drink.systemImage) }
-                    Button { openLog(.addWorkout) } label: { Label("Workout", systemImage: "figure.run") }
-                    Divider()
-                    Button { openLog(.add) } label: { Label("Something else…", systemImage: "ellipsis.circle") }
-                } label: {
+                Button { openLog(.add) } label: {
                     Label("Log", systemImage: "plus")
                         .font(.system(size: 15, weight: .medium))
                         .foregroundStyle(CalmHomePalette.ink)

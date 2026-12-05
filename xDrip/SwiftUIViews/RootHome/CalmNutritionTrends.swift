@@ -294,3 +294,138 @@ struct CalmNutritionCard: View {
         return concerning ? CalmHomePalette.high : CalmHomePalette.line
     }
 }
+
+// MARK: - Last meal strip
+
+/// The most recent meal and how glucose answered it, shown in place of IOB / COB for people who
+/// don't log insulin.
+struct CalmLastMeal: Equatable {
+    struct Meal: Equatable {
+        let snapshot: TreatmentSnapshot
+        let title: String
+        let carbs: Double
+        let response: LogGlucoseResponse?
+
+        static func == (lhs: Meal, rhs: Meal) -> Bool {
+            lhs.snapshot.objectID == rhs.snapshot.objectID && lhs.title == rhs.title && lhs.carbs == rhs.carbs && lhs.response == rhs.response
+        }
+    }
+
+    /// Latest meal in the last 24 hours.
+    var meal: Meal?
+    /// Insulin was logged in the last week, so the IOB / COB row stays.
+    var usesInsulin = false
+
+    static func load(coreDataManager: CoreDataManager, now: Date = Date()) -> CalmLastMeal {
+        let treatments = TreatmentEntryAccessor(coreDataManager: coreDataManager)
+            .getLatestTreatments(limit: 1000, howOld: 7 * 24 * 3600)
+            .filter { !$0.treatmentdeleted && $0.date <= now }
+
+        var result = CalmLastMeal()
+        result.usesInsulin = treatments.contains {
+            [.Insulin, .BasalInjection, .Basal, .AutomaticBasal].contains($0.treatmentType)
+        }
+
+        guard let latest = treatments
+            .filter({ $0.treatmentType == .Carbs && now.timeIntervalSince($0.date) <= 24 * 3600 })
+            .max(by: { $0.date < $1.date }) else { return result }
+
+        let readings = LogGlucoseResponse.readings(
+            coreDataManager: coreDataManager,
+            from: latest.date.addingTimeInterval(-30 * 60),
+            to: min(now, latest.date.addingTimeInterval(LogGlucoseResponse.mealWindow))
+        )
+        result.meal = Meal(
+            snapshot: TreatmentSnapshot(treatmentEntry: latest),
+            title: LogEntryText.title(type: .Carbs, notes: latest.notes),
+            carbs: latest.value,
+            response: LogGlucoseResponse.compute(type: .Carbs, date: latest.date, value: latest.value, readings: readings, now: now)
+        )
+        return result
+    }
+}
+
+struct CalmLastMealStrip: View {
+    let lastMeal: CalmLastMeal
+    let today: CalmTodayNutrition
+    let openLog: (TreatmentEditorState) -> Void
+
+    var body: some View {
+        Button {
+            if let meal = lastMeal.meal { openLog(.edit(meal.snapshot)) } else { openLog(.addMeal) }
+        } label: {
+            HStack(alignment: .center, spacing: 14) {
+                VStack(alignment: .leading, spacing: 3) {
+                    if let meal = lastMeal.meal {
+                        TimelineView(.periodic(from: .now, by: 60)) { context in
+                            Text("LAST MEAL · \(agoText(meal.snapshot.date, now: context.date))")
+                                .font(.system(size: 11, weight: .semibold))
+                                .tracking(1.2)
+                                .foregroundStyle(CalmHomePalette.heroSecondary.opacity(0.75))
+                        }
+                        Text(meal.carbs > 0 ? "\(meal.title) · \(Int(meal.carbs.rounded())) g" : meal.title)
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        if let response = meal.response {
+                            Text(response.text)
+                                .font(.system(size: 13))
+                                .foregroundStyle(color(response.tone))
+                                .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    } else {
+                        Text("LAST MEAL")
+                            .font(.system(size: 11, weight: .semibold))
+                            .tracking(1.2)
+                            .foregroundStyle(CalmHomePalette.heroSecondary.opacity(0.75))
+                        Text("Nothing logged in the last day")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(.white)
+                        Text("Tap to log a meal")
+                            .font(.system(size: 13))
+                            .foregroundStyle(CalmHomePalette.heroSecondary)
+                    }
+                }
+                Spacer(minLength: 0)
+                if today.meals > 0 {
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text("TODAY")
+                            .font(.system(size: 11, weight: .semibold))
+                            .tracking(1.2)
+                            .foregroundStyle(CalmHomePalette.heroSecondary.opacity(0.75))
+                        Text("\(Int(today.carbs.rounded())) g carbs")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(.white)
+                        if let calories = today.calories {
+                            Text("\(Int(calories.rounded()).formatted()) kcal")
+                                .font(.system(size: 13))
+                                .foregroundStyle(CalmHomePalette.heroSecondary)
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.07)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint(lastMeal.meal == nil ? "Log a meal" : "Open this meal")
+    }
+
+    private func agoText(_ date: Date, now: Date) -> String {
+        let interval = now.timeIntervalSince(date)
+        return interval < 60 ? "JUST NOW" : "\(interval.calmDurationText.uppercased()) AGO"
+    }
+
+    private func color(_ tone: LogGlucoseResponse.Tone) -> Color {
+        switch tone {
+        case .good: return CalmHomePalette.steadyPill
+        case .high: return CalmHomePalette.highPill
+        case .low: return CalmHomePalette.lowPill
+        case .neutral: return CalmHomePalette.heroSecondary
+        }
+    }
+}

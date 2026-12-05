@@ -91,6 +91,7 @@ struct RootHomeView: View {
     @State private var calmSpike: CalmSpikePrompt?
     @State private var calmExcursions: CalmExcursionSummary?
     @State private var calmToday = CalmTodayNutrition()
+    @State private var calmLastMeal = CalmLastMeal()
     @State private var calmNutrition: CalmNutritionHistory?
     @AppStorage("calmExcursionDays") private var calmExcursionDays = 7
     @State private var calmLogEditorState: TreatmentEditorState?
@@ -374,7 +375,14 @@ struct RootHomeView: View {
                 }
             },
             therapy: {
-                if showsTherapyRow(loop) {
+                // Without insulin, IOB stays at zero and COB is only a model; the last meal and
+                // how glucose answered it says more.
+                if showTreatments && !state.usesScreenLockNightLayout && !calmLastMeal.usesInsulin && !loop.showsAIDStatus {
+                    CalmLastMealStrip(lastMeal: calmLastMeal, today: calmToday, openLog: { calmLogEditorState = $0 })
+                        .padding(12)
+                        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(CalmHomePalette.hero))
+                        .colorScheme(.dark)
+                } else if showsTherapyRow(loop) {
                     RootHomeLoopView(state: loop, actions: actions)
                         .padding(12)
                         .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(CalmHomePalette.hero))
@@ -421,6 +429,7 @@ struct RootHomeView: View {
         calmChartMarkers = CalmChartMarker.load(coreDataManager: coreDataManager)
         calmSpike = CalmSpikePrompt.find(coreDataManager: coreDataManager, markers: calmChartMarkers)
         calmToday = CalmTodayNutrition.load(coreDataManager: coreDataManager)
+        calmLastMeal = CalmLastMeal.load(coreDataManager: coreDataManager)
         calmNutrition = CalmNutritionHistory.load(coreDataManager: coreDataManager)
         reloadCalmExcursions()
         calmWeek = CalmDaySummary.load(coreDataManager: coreDataManager)

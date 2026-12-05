@@ -54,6 +54,12 @@ struct LiveActivityViewContentActivityFamiliesState: View {
                 }
             }
         }
+        // fork: replace the old card outright on each update. The Watch Smart Stack animates between
+        // updates, and that animation could leave the previous chart drawn beneath the new one.
+        .transition(.identity)
+        .contentTransition(.identity)
+        .transaction { $0.animation = nil }
+        .id(state.bgReadingDates.last)
         .activityBackgroundTint(.clear)
     }
 
@@ -116,6 +122,8 @@ struct LiveActivityViewContentActivityFamiliesState: View {
                 )
                 .frame(width: max(chartGeometry.size.width - 20, 0), height: chartGeometry.size.height)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                .clipped()
+                .transition(.identity)
             }
         }
     }

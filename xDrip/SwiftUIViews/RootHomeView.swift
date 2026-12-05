@@ -95,6 +95,7 @@ struct RootHomeView: View {
     @State private var calmGoals: [CalmGoalProgress] = []
     @State private var calmGoalValues: [CalmGoalKind: Double] = [:]
     @State private var calmGoalsLoadedAt: Date?
+    @State private var calmMealLibrary = CalmMealLibrary.empty
     @State private var calmCoachRequest: CalmCoachRequest?
     @AppStorage(CalmAppearance.defaultsKey) private var calmAppearance = CalmAppearance.automatic.rawValue
     @State private var calmNutrition: CalmNutritionHistory?
@@ -362,6 +363,7 @@ struct RootHomeView: View {
             today: calmToday,
             nutrition: calmNutrition,
             goals: calmGoals,
+            mealLibrary: calmMealLibrary,
             goalValues: calmGoalValues,
             openCoach: { calmCoachRequest = CalmCoachRequest(question: $0) },
             excursionDays: $calmExcursionDays,
@@ -423,6 +425,7 @@ struct RootHomeView: View {
                 onSave: {
                     calmLogEditorState = nil
                     reloadCalmActivity()
+                    reloadCalmGoals(force: true)
                 },
                 onCancel: { calmLogEditorState = nil }
             )
@@ -446,6 +449,7 @@ struct RootHomeView: View {
             if let value = data.currentValue(kind) { values[kind] = value }
         }
         calmGoalValues = values
+        calmMealLibrary = CalmMealLibrary.load(coreDataManager: coreDataManager, readings: data.readings)
     }
 
     private func reloadCalmExcursions() {

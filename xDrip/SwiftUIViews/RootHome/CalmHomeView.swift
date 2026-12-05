@@ -363,6 +363,7 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
     var today = CalmTodayNutrition()
     var nutrition: CalmNutritionHistory? = nil
     var goals: [CalmGoalProgress] = []
+    var mealLibrary = CalmMealLibrary.empty
     var goalValues: [CalmGoalKind: Double] = [:]
     /// Opens the chat, optionally with a question to ask straight away.
     var openCoach: (String?) -> Void = { _ in }
@@ -401,6 +402,7 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
                     .calmEntrance(4, appeared)
                 }
                 if let nutrition, nutrition.hasMeals { CalmNutritionCard(history: nutrition).calmEntrance(5, appeared) }
+                if mealLibrary.scoredMealCount >= 3 { CalmMealScoresCard(library: mealLibrary, openLog: openLog).calmEntrance(5, appeared) }
                 if showsSensor && !sensor.title.isEmpty { sensorCard.calmEntrance(5, appeared) }
                 activityLog.calmEntrance(6, appeared)
             }

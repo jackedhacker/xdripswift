@@ -41,6 +41,8 @@ struct TreatmentEditorContainerView: View {
                 LogEntryEditorView(coreDataManager: coreDataManager, kind: .meal, entry: nil, initialDate: date, onSave: onSave, onCancel: onCancel)
             case .addWorkoutAt(let date):
                 LogEntryEditorView(coreDataManager: coreDataManager, kind: .workout, entry: nil, initialDate: date, onSave: onSave, onCancel: onCancel)
+            case .addMealLike(let treatment):
+                LogEntryEditorView(coreDataManager: coreDataManager, kind: .meal, entry: nil, template: treatment, onSave: onSave, onCancel: onCancel)
             case .edit(let treatment):
                 // A stale or deleted row must not open an empty editor in add mode.
                 if let entry = TreatmentEntryAccessor(coreDataManager: coreDataManager)

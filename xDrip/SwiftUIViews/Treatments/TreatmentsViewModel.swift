@@ -331,6 +331,8 @@ enum TreatmentEditorState: Identifiable {
     /// fork: a meal or workout at a time picked on the chart or from a spike question
     case addMealAt(Date)
     case addWorkoutAt(Date)
+    /// fork: a new meal copied from a past one ("have it again")
+    case addMealLike(TreatmentSnapshot)
     case edit(TreatmentSnapshot)
 
     var id: String {
@@ -345,6 +347,8 @@ enum TreatmentEditorState: Identifiable {
             return "addMealAt-\(date.timeIntervalSince1970)"
         case .addWorkoutAt(let date):
             return "addWorkoutAt-\(date.timeIntervalSince1970)"
+        case .addMealLike(let treatment):
+            return "addMealLike-" + treatment.objectID.uriRepresentation().absoluteString
         case .edit(let treatment):
             return treatment.objectID.uriRepresentation().absoluteString
         }

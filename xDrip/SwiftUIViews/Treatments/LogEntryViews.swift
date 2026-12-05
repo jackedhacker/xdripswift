@@ -368,6 +368,12 @@ struct LogEntryEditorView: View {
     @State private var amountText: String
     @State private var date: Date
     @State private var recentNames: [String] = []
+    /// Past meals by name, for "Have it again" and filling from a name chip.
+    @State private var pastMeals: [CalmMealGroup] = []
+    /// Nutrition copied from a past meal, kept for what the form doesn't show.
+    @State private var templateNutrition: MealNutrition?
+    @State private var copiedFrom: String?
+    private let template: TreatmentSnapshot?
     @State private var showsDeleteConfirmation = false
     @FocusState private var focusedField: Field?
     // fork: meal photo, Claude's estimate, and the extra nutrition kept beside the entry
@@ -392,8 +398,9 @@ struct LogEntryEditorView: View {
     private static let workoutMinutes = [15, 30, 45, 60, 90]
     private let log = OSLog(subsystem: ConstantsLog.subSystem, category: ConstantsLog.categoryApplicationDataTreatments)
 
-    init(coreDataManager: CoreDataManager, kind: LogEntryKind, entry: TreatmentEntry?, initialDate: Date? = nil, onSave: @escaping () -> Void, onCancel: (() -> Void)?) {
+    init(coreDataManager: CoreDataManager, kind: LogEntryKind, entry: TreatmentEntry?, initialDate: Date? = nil, template: TreatmentSnapshot? = nil, onSave: @escaping () -> Void, onCancel: (() -> Void)?) {
         self.coreDataManager = coreDataManager
+        self.template = template
         self.kind = kind
         self.entry = entry
         self.onSave = onSave
@@ -440,6 +447,9 @@ struct LogEntryEditorView: View {
     var body: some View {
         Form {
             if kind == .meal {
+                if !isEditing && trimmedName.isEmpty && mealPhoto == nil && amountText.isEmpty && !pastMeals.isEmpty {
+                    CalmHaveItAgainSection(groups: pastMeals, pick: applyPastMeal)
+                }
                 MealPhotoSection(image: $mealPhoto, estimate: $mealEstimate, details: $mealDetails, hint: trimmedName, onEstimate: applyEstimate)
                 mealSection
                 nutritionSection
@@ -496,7 +506,17 @@ struct LogEntryEditorView: View {
         .onAppear {
             if kind == .meal {
                 recentNames = loadRecentMealNames()
-                if !isEditing { focusedField = .name }
+                if !isEditing {
+                    pastMeals = CalmMealLibrary.load(coreDataManager: coreDataManager, readings: nil).groups
+                    if let template, copiedFrom == nil {
+                        if let past = pastMeals.flatMap(\.meals).first(where: { $0.snapshot.objectID == template.objectID }) {
+                            applyPastMeal(past)
+                        }
+                    } else if template == nil && pastMeals.isEmpty {
+                        // with past meals listed, keep the keyboard down so they stay in view
+                        focusedField = .name
+                    }
+                }
             }
         }
     }
@@ -517,7 +537,13 @@ struct LogEntryEditorView: View {
                 HStack(spacing: 8) {
                     ForEach(suggestions.prefix(10), id: \.self) { suggestion in
                         chip(suggestion, isSelected: trimmedName.caseInsensitiveCompare(suggestion) == .orderedSame) {
-                            name = suggestion
+                            // a past meal's name also brings its carbs and nutrition, if none are entered yet
+                            if !isEditing, amountText.isEmpty, caloriesText.isEmpty, mealPhoto == nil,
+                               let past = pastMeals.first(where: { $0.name.caseInsensitiveCompare(suggestion) == .orderedSame }) {
+                                applyPastMeal(past.template)
+                            } else {
+                                name = suggestion
+                            }
                         }
                     }
                 }
@@ -536,6 +562,8 @@ struct LogEntryEditorView: View {
         } footer: {
             if amountIsInvalid {
                 Text(Texts_TreatmentsView.invalidValueMessage).foregroundStyle(Color(.systemRed))
+            } else if let copiedFrom {
+                Text("Copied from \(copiedFrom). Adjust anything that was different this time.")
             } else {
                 Text("A name is enough. Add carbs only if you know them.")
             }
@@ -597,6 +625,27 @@ struct LogEntryEditorView: View {
         focusedField = nil
     }
 
+    /// Fills the form from a past meal: name, carbs, nutrition, description and photo.
+    private func applyPastMeal(_ meal: CalmPastMeal) {
+        name = meal.name
+        amountText = meal.carbs > 0 ? meal.carbs.stringWithoutTrailingZeroes : ""
+        let nutrition = meal.nutrition
+        let format: (Double?) -> String = { $0.map { String(Int($0.rounded())) } ?? "" }
+        caloriesText = format(nutrition?.calories)
+        proteinText = format(nutrition?.protein)
+        fatText = format(nutrition?.fat)
+        saturatedFatText = format(nutrition?.saturatedFat)
+        cholesterolText = format(nutrition?.cholesterol)
+        sodiumText = format(nutrition?.sodium)
+        fiberText = format(nutrition?.fiber)
+        sugarText = format(nutrition?.sugar)
+        mealDetails = nutrition?.details ?? ""
+        mealPhoto = MealNutritionStore.photo(for: meal.snapshot.objectID)
+        templateNutrition = nutrition
+        copiedFrom = meal.date.formatted(.dateTime.weekday(.wide).hour().minute())
+        focusedField = nil
+    }
+
     /// Keeps calories, protein, fat and the photo beside a saved meal.
     private func saveNutrition(for savedEntry: TreatmentEntry) {
         guard kind == .meal else { return }
@@ -618,11 +667,11 @@ struct LogEntryEditorView: View {
             sodium: sodium,
             fiber: fiber,
             sugar: sugar,
-            glucoseImpact: mealEstimate?.glucose_impact ?? existing?.glucoseImpact,
-            glucoseImpactReason: mealEstimate?.glucose_impact_reason ?? existing?.glucoseImpactReason,
+            glucoseImpact: mealEstimate?.glucose_impact ?? existing?.glucoseImpact ?? templateNutrition?.glucoseImpact,
+            glucoseImpactReason: mealEstimate?.glucose_impact_reason ?? existing?.glucoseImpactReason ?? templateNutrition?.glucoseImpactReason,
             details: details.isEmpty ? nil : details,
-            items: mealEstimate?.items.map { "\($0.food) (\($0.portion))" } ?? existing?.items ?? [],
-            confidence: mealEstimate?.confidence ?? existing?.confidence,
+            items: mealEstimate?.items.map { "\($0.food) (\($0.portion))" } ?? existing?.items ?? templateNutrition?.items ?? [],
+            confidence: mealEstimate?.confidence ?? existing?.confidence ?? templateNutrition?.confidence,
             photoFile: existing?.photoFile
         ) : nil
         // only write the photo when it's new in this edit

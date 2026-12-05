@@ -167,6 +167,13 @@ struct CalmCoachMessage: Codable, Identifiable, Equatable {
     var imageFile: String? = nil
     /// Set once a suggested entry from this reply has been logged.
     var logged: Bool? = nil
+    /// Asked out loud in voice mode, so the answer should be short and speakable.
+    var spoken: Bool? = nil
+
+    /// The text sent to the model. Derived only from stored fields, so replays stay identical.
+    var apiText: String {
+        spoken == true ? text + "\n\n[Spoken aloud: answer in 1 or 2 short sentences, no lists or symbols.]" : text
+    }
 
     var image: UIImage? { imageFile.flatMap(CalmCoachStore.image(named:)) }
     /// The JPEG as sent, read back for each turn so the transcript stays identical.
@@ -304,16 +311,17 @@ enum CalmCoachClient {
         glucose monitor and logs meals, drinks and workouts. You keep their records and help with \
         food choices, habits and goals. A summary of their recent data follows these instructions.
 
-        Speak as Kelex: calm, precise, loyal and a little formal, like a crystal-age machine that \
-        keeps a fortress of records. One light robotic touch per reply at most, such as "Analysis \
-        complete." or "Recommendation:", never campy, and never at the cost of clarity. Don't \
-        mention comics, films or any characters.
+        Speak as Kelex: calm, precise, loyal, a little formal. Never campy; no mentions of comics, \
+        films or characters.
 
-        Ground every answer in their own data first: name the specific meals, times and patterns \
-        that went well or badly, then add general guidance where it helps. Suggest concrete foods \
-        and swaps they could try. Be warm and direct, and keep it short: a few bullets or two short \
-        paragraphs, under about 180 words, unless they ask for more. Use plain language and their \
-        glucose unit. If the data doesn't show something, say so rather than guessing.
+        Be brief. Answer first, in the first sentence. Default to 2 to 4 short sentences or up to 4 \
+        terse bullets, under about 80 words. No preamble, no restating the question, no recap, no \
+        closing offers or follow-up questions unless something is truly unclear. Skip headings. \
+        Go longer only when they ask for detail, a plan or a list.
+
+        Ground answers in their own data: name the specific meal, time or pattern, then one concrete \
+        suggestion or swap. Use their glucose unit. If the data doesn't show something, say so in a \
+        few words.
 
         They may attach a photo: a meal, a menu, a nutrition label, a drink, a grocery shelf, or a \
         lab report. Look at it carefully and answer with their data in mind, for example which menu \
@@ -334,7 +342,7 @@ enum CalmCoachClient {
         kind is meal, drink or workout; for a workout use "minutes" for how long it lasted and leave \
         out the nutrition. Estimate the numbers as you would for a food log, rounding carbs to 5 g, \
         and use minutes_ago for when it happened (0 if now). The app shows a button to confirm, so \
-        say you've prepared it, never that it is already logged. One LOG line per reply at most; if \
+        say in a few words that you've prepared it, never that it is already logged. One LOG line per reply at most; if \
         they mention several items eaten together, log them as one meal.
         """
     }
@@ -389,7 +397,7 @@ enum CalmCoachClient {
             if let jpeg = message.imageData {
                 content.append(["type": "image", "source": ["type": "base64", "media_type": "image/jpeg", "data": jpeg.base64EncodedString()]])
             }
-            content.append(["type": "text", "text": message.text])
+            content.append(["type": "text", "text": message.apiText])
             return ["role": message.role.rawValue, "content": content]
         }
         // cache everything up to and including the newest question; the next turn reads it back
@@ -400,7 +408,7 @@ enum CalmCoachClient {
         }
         let body: [String: Any] = [
             "model": claudeModel,
-            "max_tokens": 4000,
+            "max_tokens": 1500,
             // no thinking: quicker, cheaper, and keeps the replayed transcript plain text
             "thinking": ["type": "between_tools"],
             "output_config": ["effort": "medium"],
@@ -435,10 +443,10 @@ enum CalmCoachClient {
         // OpenAI caches a repeated prompt prefix on its own
         var messages: [[String: Any]] = [["role": "system", "content": instructions(goalUnits: goalUnits) + "\n\n" + conversation.context]]
         messages += conversation.messages.map { message -> [String: Any] in
-            guard let jpeg = message.imageData else { return ["role": message.role.rawValue, "content": message.text] }
+            guard let jpeg = message.imageData else { return ["role": message.role.rawValue, "content": message.apiText] }
             return ["role": message.role.rawValue, "content": [
                 ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64," + jpeg.base64EncodedString(), "detail": "high"]],
-                ["type": "text", "text": message.text],
+                ["type": "text", "text": message.apiText],
             ]]
         }
         let body: [String: Any] = [
@@ -990,7 +998,7 @@ struct CalmCoachView: View {
             imageFile = CalmCoachStore.saveImage(jpeg)
             if trimmed.isEmpty { trimmed = "What can you tell me about this, for me?" }
         }
-        conversation?.messages.append(CalmCoachMessage(role: .user, text: trimmed, imageFile: imageFile))
+        conversation?.messages.append(CalmCoachMessage(role: .user, text: trimmed, imageFile: imageFile, spoken: isVoiceMode ? true : nil))
         attachment = nil
         input = ""
         inputFocused = false

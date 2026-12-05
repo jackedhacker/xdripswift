@@ -346,6 +346,10 @@ struct RootHomeView: View {
                 scrollCoordinator.finishUpdatingVisibleRange(translationWidth: translation, velocityWidth: velocity, chartWidth: width)
             },
             jumpToNow: resetMainChartToNow,
+            showChartAt: { date in
+                scrollCoordinator.show(centeredOn: date)
+                requestChartState(forceReset: false, showsLoading: false)
+            },
             excursions: calmExcursions,
             excursionDays: $calmExcursionDays,
             banner: {

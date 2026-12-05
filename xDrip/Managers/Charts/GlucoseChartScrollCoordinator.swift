@@ -87,6 +87,15 @@ final class GlucoseChartScrollCoordinator: ObservableObject {
         resetDragTracking()
     }
 
+    /// fork: moves the window so this time sits in the middle (or as far right as now allows).
+    func show(centeredOn date: Date) {
+        stopDeceleration()
+        dragStartEndDate = nil
+        overviewDragStartEndDate = nil
+        resetDragTracking()
+        publishEndDate(min(date.addingTimeInterval(visibleTimeInterval / 2), Date()), force: true)
+    }
+
     /// Refreshes the end date only while the chart is already showing the current range.
     @discardableResult func refreshCurrentTimeRangeIfNeeded() -> Bool {
         guard isShowingCurrentTimeRange else { return false }

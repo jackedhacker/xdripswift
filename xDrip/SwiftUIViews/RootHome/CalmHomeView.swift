@@ -270,6 +270,8 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
     var panChart: (CGFloat, Date, CGFloat) -> Void = { _, _, _ in }
     var endPanChart: (CGFloat, CGFloat, CGFloat) -> Void = { _, _, _ in }
     var jumpToNow: () -> Void = {}
+    /// Scrolls the chart so this time is in view.
+    var showChartAt: (Date) -> Void = { _ in }
     var excursions: CalmExcursionSummary? = nil
     @Binding var excursionDays: Int
     @ViewBuilder let banner: () -> Banner
@@ -285,6 +287,7 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        ScrollViewReader { scroller in
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 header.calmEntrance(0, appeared)
@@ -292,11 +295,17 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
                 banner()
                 heroCard.calmEntrance(2, appeared)
                 therapy()
-                trendCard.calmEntrance(3, appeared)
+                trendCard.calmEntrance(3, appeared).id(Self.trendCardID)
                 if let spike { spikeCard(spike).transition(.opacity.combined(with: .move(edge: .top))) }
                 if showsStatistics { statTiles.calmEntrance(4, appeared) }
                 if week.contains(where: { $0.sampleCount > 0 }) { weekStrip.calmEntrance(4, appeared) }
-                if let excursions, excursions.hasEnoughData { excursionCard(excursions).calmEntrance(4, appeared) }
+                if let excursions, excursions.hasEnoughData {
+                    excursionCard(excursions, showOnChart: { date in
+                        showChartAt(date)
+                        withAnimation(.easeInOut(duration: 0.35)) { scroller.scrollTo(Self.trendCardID, anchor: .top) }
+                    })
+                    .calmEntrance(4, appeared)
+                }
                 if showsSensor && !sensor.title.isEmpty { sensorCard.calmEntrance(5, appeared) }
                 activityLog.calmEntrance(6, appeared)
             }
@@ -308,7 +317,10 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
         .background(CalmHomePalette.background.ignoresSafeArea())
         .environment(\.colorScheme, .light)
         .onAppear { appeared = true }
+        }
     }
+
+    private static var trendCardID: String { "calmTrendCard" }
 
     // MARK: Header
 
@@ -568,7 +580,7 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
 
     // MARK: Highs & lows
 
-    private func excursionCard(_ summary: CalmExcursionSummary) -> some View {
+    private func excursionCard(_ summary: CalmExcursionSummary, showOnChart: @escaping (Date) -> Void) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .firstTextBaseline) {
                 Text("Highs & lows")
@@ -592,6 +604,10 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
                 }
                 .padding(2)
                 .background(Capsule().fill(CalmHomePalette.segmentTrack))
+            }
+
+            if let lowest = summary.lowest, let highest = summary.highest {
+                extremesRange(lowest: lowest, highest: highest, summary: summary, showOnChart: showOnChart)
             }
 
             HStack(alignment: .top, spacing: 12) {
@@ -676,6 +692,82 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(tile))
+    }
+
+    /// Like a stock's 52-week range: the lowest and highest reading of the period on one bar, with
+    /// the target range shaded and a mark for the latest reading. Tapping an end shows it on the chart.
+    private func extremesRange(lowest: CalmExtreme, highest: CalmExtreme, summary: CalmExcursionSummary, showOnChart: @escaping (Date) -> Void) -> some View {
+        let lowMgDl = UserDefaults.standard.lowMarkValue
+        let highMgDl = UserDefaults.standard.highMarkValue
+        let span = max(highest.valueMgDl - lowest.valueMgDl, 1)
+        let fraction: (Double) -> CGFloat = { CGFloat(min(max(($0 - lowest.valueMgDl) / span, 0), 1)) }
+        let latest = chartState.bgReadingValues.last
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("\(summary.days)-day range")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(CalmHomePalette.secondaryInk)
+                Spacer()
+            }
+
+            GeometryReader { geometry in
+                let width = geometry.size.width
+                ZStack(alignment: .leading) {
+                    Capsule().fill(CalmHomePalette.segmentTrack).frame(height: 8)
+                    // target range
+                    Capsule()
+                        .fill(CalmHomePalette.band)
+                        .overlay(Capsule().strokeBorder(CalmHomePalette.line.opacity(0.35), lineWidth: 1))
+                        .frame(width: max((fraction(highMgDl) - fraction(lowMgDl)) * width, 4), height: 8)
+                        .offset(x: fraction(lowMgDl) * width)
+                    Circle().fill(CalmHomePalette.low).frame(width: 10, height: 10).offset(x: -1)
+                    Circle().fill(CalmHomePalette.high).frame(width: 10, height: 10).offset(x: width - 9)
+                    if let latest {
+                        Capsule()
+                            .fill(CalmHomePalette.hero)
+                            .frame(width: 3, height: 16)
+                            .offset(x: fraction(latest) * width - 1.5)
+                    }
+                }
+                .frame(height: 16)
+            }
+            .frame(height: 16)
+
+            HStack(alignment: .top) {
+                extremeLabel(title: "Lowest", extreme: lowest, previous: summary.previousLowest, lowerIsBetter: false, alignment: .leading, showOnChart: showOnChart)
+                Spacer()
+                extremeLabel(title: "Highest", extreme: highest, previous: summary.previousHighest, lowerIsBetter: true, alignment: .trailing, showOnChart: showOnChart)
+            }
+        }
+    }
+
+    private func extremeLabel(title: String, extreme: CalmExtreme, previous: CalmExtreme?, lowerIsBetter: Bool, alignment: HorizontalAlignment, showOnChart: @escaping (Date) -> Void) -> some View {
+        let value = isMgDl ? extreme.valueMgDl : extreme.valueMgDl * ConstantsBloodGlucose.mgDlToMmoll
+        let digits = isMgDl ? 0 : 1
+        return Button { showOnChart(extreme.date) } label: {
+            VStack(alignment: alignment, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 12))
+                    .foregroundStyle(CalmHomePalette.secondaryInk)
+                Text(value.formatted(.number.precision(.fractionLength(digits))))
+                    .font(.system(size: 22, weight: .regular, design: .serif))
+                    .foregroundStyle(CalmHomePalette.ink)
+                Text(extreme.date.formatted(.dateTime.weekday(.abbreviated).hour().minute()))
+                    .font(.system(size: 12))
+                    .foregroundStyle(CalmHomePalette.line)
+                if let previous {
+                    let change = extreme.valueMgDl - previous.valueMgDl
+                    let changeShown = abs(isMgDl ? change : change * ConstantsBloodGlucose.mgDlToMmoll)
+                    let better = lowerIsBetter ? change < 0 : change > 0
+                    Text(abs(change) < 1 ? "same as before" : "\(change < 0 ? "↓" : "↑") \(changeShown.formatted(.number.precision(.fractionLength(digits)))) vs previous")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(abs(change) < 1 ? CalmHomePalette.secondaryInk : (better ? CalmHomePalette.line : CalmHomePalette.high))
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Shows this reading on the chart")
     }
 
     /// 24 cells, one per hour, darker where more episodes started.

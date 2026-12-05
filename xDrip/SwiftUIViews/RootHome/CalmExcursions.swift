@@ -37,8 +37,19 @@ struct CalmExcursionTotals: Hashable {
     let byHour: [Int]
 }
 
+/// A single reading: the highest or lowest of a period.
+struct CalmExtreme: Hashable {
+    let date: Date
+    let valueMgDl: Double
+}
+
 struct CalmExcursionSummary: Hashable {
     let days: Int
+    /// Highest and lowest single readings in the period, and in the period before it.
+    let highest: CalmExtreme?
+    let lowest: CalmExtreme?
+    let previousHighest: CalmExtreme?
+    let previousLowest: CalmExtreme?
     let highs: CalmExcursionTotals
     let lows: CalmExcursionTotals
     /// Newest first.
@@ -92,8 +103,17 @@ struct CalmExcursionSummary: Hashable {
             )
         }
 
+        func extreme(_ readings: [LogGlucoseResponse.Reading], highest: Bool) -> CalmExtreme? {
+            let pick = highest ? readings.max { $0.value < $1.value } : readings.min { $0.value < $1.value }
+            return pick.map { CalmExtreme(date: $0.date, valueMgDl: $0.value) }
+        }
+
         return CalmExcursionSummary(
             days: days,
+            highest: extreme(current, highest: true),
+            lowest: extreme(current, highest: false),
+            previousHighest: extreme(previous, highest: true),
+            previousLowest: extreme(previous, highest: false),
             highs: totals(.high),
             lows: totals(.low),
             episodes: episodes.sorted { $0.start > $1.start },

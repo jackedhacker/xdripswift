@@ -280,6 +280,8 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
     /// Reading tapped on the chart.
     @State private var selectedChartDate: Date?
     @State private var showsExcursionList = false
+    /// Time double-tapped on the chart, waiting for "meal or workout?".
+    @State private var logAtDate: Date?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -497,9 +499,23 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
                 markers: markers,
                 selectedDate: $selectedChartDate,
                 onPan: panChart,
-                onPanEnded: endPanChart
+                onPanEnded: endPanChart,
+                onDoubleTap: { date in
+                    // snap to 5 minutes, never in the future
+                    logAtDate = min(Date(timeIntervalSince1970: (date.timeIntervalSince1970 / 300).rounded() * 300), Date())
+                }
             )
                 .frame(height: 200)
+                .confirmationDialog(
+                    logAtDate.map { "Log at \($0.formatted(date: .omitted, time: .shortened))" } ?? "",
+                    isPresented: Binding(get: { logAtDate != nil }, set: { if !$0 { logAtDate = nil } }),
+                    titleVisibility: .visible,
+                    presenting: logAtDate
+                ) { date in
+                    Button("Meal") { openLog(.addMealAt(date)) }
+                    Button("Workout") { openLog(.addWorkoutAt(date)) }
+                    Button("Cancel", role: .cancel) {}
+                }
                 .overlay(alignment: .topLeading) {
                     if !isChartLive {
                         Button {
@@ -536,7 +552,7 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
                     }
                     .buttonStyle(.plain)
                     Spacer()
-                    Text(isChartLive ? "Drag line to read · chart to scroll" : chartWindowText)
+                    Text(isChartLive ? "Double-tap to log" : chartWindowText)
                         .font(.system(size: 13))
                         .foregroundStyle(CalmHomePalette.secondaryInk)
                 }
@@ -697,7 +713,6 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
     private func chartSelectionRow(_ date: Date) -> some View {
         let reading = zip(chartState.bgReadingDates, chartState.bgReadingValues)
             .min { abs($0.0.timeIntervalSince(date)) < abs($1.0.timeIntervalSince(date)) }
-        let logDate = min(Date(timeIntervalSince1970: (date.timeIntervalSince1970 / 300).rounded() * 300), Date())
         return HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 1) {
                 if let reading {
@@ -713,14 +728,9 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
                     .foregroundStyle(CalmHomePalette.secondaryInk)
             }
             Spacer(minLength: 4)
-            spikeButton("Meal", systemImage: "plus") {
-                selectedChartDate = nil
-                openLog(.addMealAt(logDate))
-            }
-            spikeButton("Workout", systemImage: "plus") {
-                selectedChartDate = nil
-                openLog(.addWorkoutAt(logDate))
-            }
+            Text("Double-tap to log here")
+                .font(.system(size: 13))
+                .foregroundStyle(CalmHomePalette.secondaryInk)
             Button {
                 withAnimation(.easeOut(duration: 0.15)) { selectedChartDate = nil }
             } label: {
@@ -1221,6 +1231,8 @@ struct CalmTrendChart: View {
     var onPan: ((CGFloat, Date, CGFloat) -> Void)? = nil
     /// Drag released: translation, velocity, plot width.
     var onPanEnded: ((CGFloat, CGFloat, CGFloat) -> Void)? = nil
+    /// Double tap: the time under the finger, to log a meal or workout there.
+    var onDoubleTap: ((Date) -> Void)? = nil
 
     @State private var selectedMarkerID: String?
     /// Set when a drag starts: on the line it moves the focus dot, elsewhere it moves the chart.
@@ -1434,6 +1446,11 @@ struct CalmTrendChart: View {
                     },
                     onTap: { location in
                         select(atX: location.x - plot.origin.x, proxy: proxy, points: points)
+                    },
+                    onDoubleTap: { location in
+                        guard let onDoubleTap, let date: Date = proxy.value(atX: location.x - plot.origin.x) else { return }
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        onDoubleTap(min(max(date, chartState.startDate), chartState.endDate))
                     }
                 )
             }
@@ -1653,6 +1670,7 @@ private struct CalmChartTouchView: UIViewRepresentable {
     /// Phase, finger location, translation since the start, horizontal velocity.
     var onPan: (Phase, CGPoint, CGPoint, CGFloat) -> Void
     var onTap: (CGPoint) -> Void
+    var onDoubleTap: (CGPoint) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -1662,7 +1680,12 @@ private struct CalmChartTouchView: UIViewRepresentable {
         let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handlePan(_:)))
         pan.delegate = context.coordinator
         view.addGestureRecognizer(pan)
+        let doubleTap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleDoubleTap(_:)))
+        doubleTap.numberOfTapsRequired = 2
+        view.addGestureRecognizer(doubleTap)
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap(_:)))
+        // a single tap waits to make sure it isn't the first half of a double tap
+        tap.require(toFail: doubleTap)
         view.addGestureRecognizer(tap)
         return view
     }
@@ -1670,11 +1693,17 @@ private struct CalmChartTouchView: UIViewRepresentable {
     func updateUIView(_ uiView: UIView, context: Context) {
         context.coordinator.onPan = onPan
         context.coordinator.onTap = onTap
+        context.coordinator.onDoubleTap = onDoubleTap
     }
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var onPan: (Phase, CGPoint, CGPoint, CGFloat) -> Void = { _, _, _, _ in }
         var onTap: (CGPoint) -> Void = { _ in }
+        var onDoubleTap: (CGPoint) -> Void = { _ in }
+
+        @objc func handleDoubleTap(_ tap: UITapGestureRecognizer) {
+            onDoubleTap(tap.location(in: tap.view))
+        }
 
         @objc func handlePan(_ pan: UIPanGestureRecognizer) {
             let location = pan.location(in: pan.view)

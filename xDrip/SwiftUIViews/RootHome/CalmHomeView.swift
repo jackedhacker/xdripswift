@@ -198,6 +198,32 @@ struct CalmSpikePrompt: Equatable {
     }
 }
 
+/// What was eaten today, summed from the Log: carbs from every meal, and calories, protein and
+/// fat where a meal has them (from a photo estimate or typed in).
+struct CalmTodayNutrition: Equatable {
+    var meals = 0
+    var carbs = 0.0
+    var calories: Double?
+    var protein: Double?
+    var fat: Double?
+
+    static func load(coreDataManager: CoreDataManager, now: Date = Date()) -> CalmTodayNutrition {
+        let startOfDay = Calendar.current.startOfDay(for: now)
+        let meals = TreatmentEntryAccessor(coreDataManager: coreDataManager)
+            .getLatestTreatments(limit: 200, howOld: now.timeIntervalSince(startOfDay) + 60)
+            .filter { !$0.treatmentdeleted && $0.treatmentType == .Carbs && $0.date >= startOfDay && $0.date <= now }
+        var result = CalmTodayNutrition(meals: meals.count)
+        for meal in meals {
+            result.carbs += meal.value
+            guard let nutrition = MealNutritionStore.nutrition(for: meal.objectID) else { continue }
+            if let calories = nutrition.calories { result.calories = (result.calories ?? 0) + calories }
+            if let protein = nutrition.protein { result.protein = (result.protein ?? 0) + protein }
+            if let fat = nutrition.fat { result.fat = (result.fat ?? 0) + fat }
+        }
+        return result
+    }
+}
+
 /// Time in range for one calendar day, for the home screen's "Last 7 days" strip.
 struct CalmDaySummary: Identifiable {
     let date: Date
@@ -273,6 +299,7 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
     /// Scrolls the chart so this time is in view.
     var showChartAt: (Date) -> Void = { _ in }
     var excursions: CalmExcursionSummary? = nil
+    var today = CalmTodayNutrition()
     @Binding var excursionDays: Int
     @ViewBuilder let banner: () -> Banner
     @ViewBuilder let therapy: () -> Therapy
@@ -1111,6 +1138,42 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
 
     // MARK: Activity
 
+    /// Today's totals: carbs from every meal, plus calories, protein and fat where known.
+    private var todayTotals: some View {
+        var tiles: [(String, String, String)] = [("Carbs", today.carbs.formatted(.number.precision(.fractionLength(0))), "g")]
+        if let calories = today.calories { tiles.append(("Calories", calories.formatted(.number.precision(.fractionLength(0))), "kcal")) }
+        if let protein = today.protein { tiles.append(("Protein", protein.formatted(.number.precision(.fractionLength(0))), "g")) }
+        if let fat = today.fat { tiles.append(("Fat", fat.formatted(.number.precision(.fractionLength(0))), "g")) }
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("Today · \(today.meals) \(today.meals == 1 ? "meal" : "meals")")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(CalmHomePalette.secondaryInk)
+            HStack(spacing: 8) {
+                ForEach(tiles, id: \.0) { tile in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(tile.0)
+                            .font(.system(size: 12))
+                            .foregroundStyle(CalmHomePalette.secondaryInk)
+                        HStack(alignment: .firstTextBaseline, spacing: 2) {
+                            Text(tile.1)
+                                .font(.system(size: 20, weight: .regular, design: .serif))
+                                .foregroundStyle(CalmHomePalette.ink)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
+                            Text(tile.2)
+                                .font(.system(size: 11))
+                                .foregroundStyle(CalmHomePalette.secondaryInk)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(CalmHomePalette.sandTile))
+                }
+            }
+        }
+    }
+
     private var activityLog: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
@@ -1135,6 +1198,10 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
                 }
             }
             .padding(.bottom, 8)
+
+            if today.meals > 0 {
+                todayTotals.padding(.bottom, 10)
+            }
 
             if activity.isEmpty {
                 VStack(alignment: .leading, spacing: 12) {

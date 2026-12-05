@@ -222,6 +222,8 @@ struct LogAddChooserView: View {
 
     @State private var pushedKind: LogEntryKind?
     @State private var importsHealthWorkouts = HealthWorkoutImporter.shared.isEnabled
+    @State private var showsClaudeKeySheet = false
+    @State private var hasClaudeKey = ClaudeAPIKey.isSet
 
     var body: some View {
         List {
@@ -257,6 +259,22 @@ struct LogAddChooserView: View {
                 }
             }
 
+            Section {
+                Button { showsClaudeKeySheet = true } label: {
+                    LabeledContent {
+                        Text(hasClaudeKey ? "Added" : "Not set").foregroundStyle(.secondary)
+                    } label: {
+                        Label {
+                            Text("Meal photos with Claude").foregroundStyle(ConstantsAppColors.rowTitleText)
+                        } icon: {
+                            Image(systemName: "camera.fill").foregroundStyle(ConstantsGlucoseChart.carbsTreatmentColor)
+                        }
+                    }
+                }
+            } footer: {
+                Text("Add your Anthropic API key to estimate carbs and calories from a meal photo.")
+            }
+
             Section("More") {
                 ForEach(Self.moreTypes, id: \.rawValue) { type in
                     NavigationLink {
@@ -275,6 +293,9 @@ struct LogAddChooserView: View {
         }
         .listStyle(.insetGrouped)
         .ipadReadableContentWidth(720)
+        .sheet(isPresented: $showsClaudeKeySheet, onDismiss: { hasClaudeKey = ClaudeAPIKey.isSet }) {
+            ClaudeAPIKeySheet()
+        }
         .navigationTitle("Log")
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(isPresented: Binding(get: { pushedKind != nil }, set: { if !$0 { pushedKind = nil } })) {
@@ -343,6 +364,14 @@ struct LogEntryEditorView: View {
     @State private var recentNames: [String] = []
     @State private var showsDeleteConfirmation = false
     @FocusState private var focusedField: Field?
+    // fork: meal photo, Claude's estimate, and the extra nutrition kept beside the entry
+    @State private var mealPhoto: UIImage?
+    @State private var mealEstimate: MealEstimate?
+    @State private var caloriesText: String
+    @State private var proteinText: String
+    @State private var fatText: String
+    /// Opened at a time picked on the chart or a spike card, so a photo's own time doesn't replace it.
+    private let startedAtGivenTime: Bool
 
     private enum Field { case name, amount }
 
@@ -360,6 +389,13 @@ struct LogEntryEditorView: View {
         _name = State(initialValue: entry?.notes ?? (kind == .workout ? "Walk" : ""))
         _amountText = State(initialValue: entry.map { $0.value > 0 ? $0.value.stringWithoutTrailingZeroes : "" } ?? (kind == .workout ? "30" : ""))
         _date = State(initialValue: entry?.date ?? initialDate ?? Date())
+        startedAtGivenTime = initialDate != nil
+        let stored = entry.flatMap { MealNutritionStore.nutrition(for: $0.objectID) }
+        let format: (Double?) -> String = { $0.map { String(Int($0.rounded())) } ?? "" }
+        _caloriesText = State(initialValue: format(stored?.calories))
+        _proteinText = State(initialValue: format(stored?.protein))
+        _fatText = State(initialValue: format(stored?.fat))
+        _mealPhoto = State(initialValue: entry.flatMap { MealNutritionStore.photo(for: $0.objectID) })
     }
 
     private var isEditing: Bool { entry != nil }
@@ -385,7 +421,13 @@ struct LogEntryEditorView: View {
 
     var body: some View {
         Form {
-            if kind == .meal { mealSection } else { workoutSection }
+            if kind == .meal {
+                MealPhotoSection(image: $mealPhoto, estimate: $mealEstimate, hint: trimmedName, onEstimate: applyEstimate)
+                mealSection
+                nutritionSection
+            } else {
+                workoutSection
+            }
 
             Section {
                 DatePicker("Time", selection: $date, in: ...latestDate, displayedComponents: [.date, .hourAndMinute])
@@ -482,6 +524,67 @@ struct LogEntryEditorView: View {
         }
     }
 
+    /// Calories, protein and fat: filled in by a photo estimate, or typed.
+    @ViewBuilder
+    private var nutritionSection: some View {
+        if mealPhoto != nil || !caloriesText.isEmpty || !proteinText.isEmpty || !fatText.isEmpty {
+            Section("Nutrition") {
+                nutritionField("Calories", text: $caloriesText, unit: "kcal")
+                nutritionField("Protein", text: $proteinText, unit: "g")
+                nutritionField("Fat", text: $fatText, unit: "g")
+            }
+        }
+    }
+
+    private func nutritionField(_ title: String, text: Binding<String>, unit: String) -> some View {
+        LabeledContent(title) {
+            HStack(spacing: 6) {
+                TextField("Optional", text: text)
+                    .keyboardType(.numberPad)
+                    .multilineTextAlignment(.trailing)
+                Text(unit).foregroundStyle(Color(.colorTertiary))
+            }
+        }
+    }
+
+    private func applyEstimate(_ estimate: MealEstimate, captureDate: Date?) {
+        let generic = Self.mealSuggestions.contains { trimmedName.caseInsensitiveCompare($0) == .orderedSame }
+        if trimmedName.isEmpty || generic { name = estimate.name }
+        amountText = String(Int((estimate.carbs_g / 5).rounded() * 5))
+        caloriesText = String(Int(estimate.calories_kcal.rounded()))
+        proteinText = String(Int(estimate.protein_g.rounded()))
+        fatText = String(Int(estimate.fat_g.rounded()))
+        // a library photo knows when the meal was eaten
+        if let captureDate, !isEditing, !startedAtGivenTime,
+           captureDate <= Date(), Date().timeIntervalSince(captureDate) < 2 * 24 * 3600,
+           Date().timeIntervalSince(captureDate) > 10 * 60 {
+            date = captureDate
+        }
+        focusedField = nil
+    }
+
+    /// Keeps calories, protein, fat and the photo beside a saved meal.
+    private func saveNutrition(for savedEntry: TreatmentEntry) {
+        guard kind == .meal else { return }
+        let number: (String) -> Double? = { $0.trimmingCharacters(in: .whitespaces).toDouble() }
+        let calories = number(caloriesText), protein = number(proteinText), fat = number(fatText)
+        let hasAnything = calories != nil || protein != nil || fat != nil || mealPhoto != nil
+        let existing = MealNutritionStore.nutrition(for: savedEntry.objectID)
+        guard hasAnything || existing != nil else { return }
+        let nutrition = hasAnything ? MealNutrition(
+            calories: calories,
+            protein: protein,
+            fat: fat,
+            items: mealEstimate?.items.map { "\($0.food) (\($0.portion))" } ?? existing?.items ?? [],
+            confidence: mealEstimate?.confidence ?? existing?.confidence,
+            photoFile: existing?.photoFile
+        ) : nil
+        // only write the photo when it's new in this edit
+        let newPhoto = mealEstimate != nil || existing?.photoFile == nil
+        let jpeg = newPhoto ? mealPhoto.flatMap { MealPhotoAnalyzer.preparedJPEG(from: $0, maxDimension: 640) } : nil
+        MealNutritionStore.save(nutrition, photo: jpeg, for: savedEntry.objectID)
+    }
+
     private var workoutSection: some View {
         Section {
             ScrollView(.horizontal, showsIndicators: false) {
@@ -572,6 +675,7 @@ struct LogEntryEditorView: View {
                 trace("failed to save an edited log entry", log: log, category: ConstantsLog.categoryApplicationDataTreatments, type: .error)
                 return false
             }
+            saveNutrition(for: entry)
             trace(
                 "edited %{public}@ treatment at %{public}@",
                 log: log,
@@ -582,7 +686,7 @@ struct LogEntryEditorView: View {
                 date.description
             )
         } else {
-            _ = TreatmentEntry(
+            let created = TreatmentEntry(
                 date: date,
                 value: value,
                 treatmentType: type,
@@ -595,6 +699,8 @@ struct LogEntryEditorView: View {
                 trace("failed to save a new log entry", log: log, category: ConstantsLog.categoryApplicationDataTreatments, type: .error)
                 return false
             }
+            // saving gives the entry its permanent object ID, which the nutrition is keyed by
+            saveNutrition(for: created)
             trace(
                 "added %{public}@ treatment at %{public}@",
                 log: log,

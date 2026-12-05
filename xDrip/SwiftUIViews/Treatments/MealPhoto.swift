@@ -2,7 +2,7 @@
 //  MealPhoto.swift
 //  xdrip
 //
-//  Fork: photograph a meal and let Claude estimate what it is, its carbs, protein, fat and
+//  Fork: photograph a meal and let Claude or OpenAI estimate what it is, its carbs, protein, fat and
 //  calories. The estimate only fills in the meal form; nothing is saved until the person saves.
 //
 
@@ -15,17 +15,54 @@ import Security
 import SwiftUI
 import UIKit
 
-// MARK: - API key
+// MARK: - Providers and keys
 
-/// The person's own Anthropic API key, kept in the Keychain on this phone.
-enum ClaudeAPIKey {
-    private static let service = "xdrip.claude.api"
+/// Which AI service estimates meals from photos. Each uses the person's own API key.
+enum MealAIProvider: String, CaseIterable, Identifiable {
+    case anthropic, openai
+
+    var id: String { rawValue }
+
+    /// Name in sentences and buttons.
+    var name: String { self == .anthropic ? "Claude" : "OpenAI" }
+    var company: String { self == .anthropic ? "Anthropic" : "OpenAI" }
+
+    var keysURL: URL {
+        self == .anthropic
+            ? URL(string: "https://console.anthropic.com/settings/keys")!
+            : URL(string: "https://platform.openai.com/api-keys")!
+    }
+
+    var keyPlaceholder: String { self == .anthropic ? "sk-ant-…" : "sk-…" }
+
+    /// `xdripswift://<linkHost>?key=…`
+    var linkHost: String { self == .anthropic ? "claude-key" : "openai-key" }
+
+    private static let selectedKey = "mealPhotoProvider"
+
+    /// The provider meal photos go to: the one chosen, or else whichever has a key.
+    static var selected: MealAIProvider {
+        get {
+            if let raw = UserDefaults.standard.string(forKey: selectedKey), let chosen = MealAIProvider(rawValue: raw) { return chosen }
+            return allCases.first { AIKeyStore.isSet($0) } ?? .anthropic
+        }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: selectedKey) }
+    }
+}
+
+/// API keys, kept in this phone's Keychain (never synced, never in backups).
+enum AIKeyStore {
+    private static func service(_ provider: MealAIProvider) -> String {
+        // the Claude key keeps the service name it was first saved under
+        provider == .anthropic ? "xdrip.claude.api" : "xdrip.openai.api"
+    }
+
     private static let account = "apiKey"
 
-    static var value: String? {
+    static func value(_ provider: MealAIProvider) -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
+            kSecAttrService as String: service(provider),
             kSecAttrAccount as String: account,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne,
@@ -36,13 +73,14 @@ enum ClaudeAPIKey {
         return key
     }
 
-    static var isSet: Bool { value != nil }
+    static func isSet(_ provider: MealAIProvider) -> Bool { value(provider) != nil }
 
-    static func save(_ key: String) {
+    /// Saves the key; an empty string removes it.
+    static func save(_ key: String, for provider: MealAIProvider) {
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
         let base: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
+            kSecAttrService as String: service(provider),
             kSecAttrAccount as String: account,
         ]
         SecItemDelete(base as CFDictionary)
@@ -52,6 +90,39 @@ enum ClaudeAPIKey {
         add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         SecItemAdd(add as CFDictionary, nil)
     }
+
+    /// Rough shape check so a stray clipboard or link value isn't saved as a key.
+    static func looksValid(_ key: String, for provider: MealAIProvider) -> Bool {
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count > 20, !trimmed.contains(" ") else { return false }
+        switch provider {
+        case .anthropic: return trimmed.hasPrefix("sk-ant-")
+        case .openai: return trimmed.hasPrefix("sk-") && !trimmed.hasPrefix("sk-ant-")
+        }
+    }
+
+    /// "sk-ant-…a1b2", for confirming a key without showing it.
+    static func masked(_ key: String) -> String {
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prefix = trimmed.hasPrefix("sk-ant-") ? "sk-ant-" : (trimmed.hasPrefix("sk-proj-") ? "sk-proj-" : "sk-")
+        return prefix + "…" + trimmed.suffix(4)
+    }
+
+    /// A key carried by `xdripswift://claude-key?key=…` or `xdripswift://openai-key?key=…`.
+    static func link(from url: URL) -> IncomingAIKey? {
+        guard url.scheme?.lowercased() == "xdripswift",
+              let provider = MealAIProvider.allCases.first(where: { $0.linkHost == url.host?.lowercased() }),
+              let value = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "key" })?.value,
+              looksValid(value, for: provider) else { return nil }
+        return IncomingAIKey(provider: provider, key: value.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+}
+
+/// A key that arrived by link, waiting for the person to confirm it.
+struct IncomingAIKey: Identifiable {
+    let provider: MealAIProvider
+    let key: String
+    var id: String { provider.rawValue + key }
 }
 
 // MARK: - Estimate
@@ -79,10 +150,10 @@ enum MealPhotoError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .noKey: return "Add your Anthropic API key to estimate meals from photos."
-        case .badKey: return "Your Anthropic API key was not accepted. Check it and try again."
-        case .busy: return "Claude is busy right now. Try again in a moment."
-        case .refused: return "Claude couldn't estimate this photo."
+        case .noKey: return "Add an API key to estimate meals from photos."
+        case .badKey: return "Your \(MealAIProvider.selected.company) API key was not accepted. Check it and try again."
+        case .busy: return "\(MealAIProvider.selected.name) is busy right now. Try again in a moment."
+        case .refused: return "\(MealAIProvider.selected.name) couldn't estimate this photo."
         case .notFood: return "That doesn't look like food. Try another photo."
         case .network(let message): return message
         case .unreadable: return "The estimate came back in an unexpected form. Try again."
@@ -141,12 +212,26 @@ enum MealPhotoAnalyzer {
         ],
     ]
 
+    /// OpenAI model used for meal photos; changeable in the meal photo settings.
+    static var openAIModel: String {
+        get { UserDefaults.standard.string(forKey: "openAIMealModel").flatMap { $0.isEmpty ? nil : $0 } ?? "gpt-5" }
+        set { UserDefaults.standard.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "openAIMealModel") }
+    }
+
     static func analyze(jpeg: Data, hint: String?) async throws -> MealEstimate {
-        guard let key = ClaudeAPIKey.value else { throw MealPhotoError.noKey }
+        let provider = MealAIProvider.selected
+        guard let key = AIKeyStore.value(provider) else { throw MealPhotoError.noKey }
 
         var text = "Estimate this meal."
         if let hint, !hint.isEmpty { text += " The person called it \"\(hint)\"." }
 
+        switch provider {
+        case .anthropic: return try await analyzeWithClaude(jpeg: jpeg, text: text, key: key)
+        case .openai: return try await analyzeWithOpenAI(jpeg: jpeg, text: text, key: key)
+        }
+    }
+
+    private static func analyzeWithClaude(jpeg: Data, text: String, key: String) async throws -> MealEstimate {
         let body: [String: Any] = [
             "model": model,
             "max_tokens": 16000,
@@ -201,6 +286,65 @@ enum MealPhotoAnalyzer {
         let blocks = json["content"] as? [[String: Any]] ?? []
         guard let text = blocks.first(where: { $0["type"] as? String == "text" })?["text"] as? String,
               let estimate = try? JSONDecoder().decode(MealEstimate.self, from: Data(text.utf8)) else {
+            throw MealPhotoError.unreadable
+        }
+        guard estimate.is_food else { throw MealPhotoError.notFood }
+        return estimate
+    }
+
+    private static let openAIEndpoint = URL(string: "https://api.openai.com/v1/chat/completions")!
+
+    private static func analyzeWithOpenAI(jpeg: Data, text: String, key: String) async throws -> MealEstimate {
+        let body: [String: Any] = [
+            "model": openAIModel,
+            "max_completion_tokens": 16000,
+            "messages": [
+                ["role": "system", "content": systemPrompt],
+                ["role": "user", "content": [
+                    ["type": "text", "text": text],
+                    ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64," + jpeg.base64EncodedString(), "detail": "high"]],
+                ]],
+            ],
+            "response_format": [
+                "type": "json_schema",
+                "json_schema": ["name": "meal_estimate", "strict": true, "schema": schema],
+            ],
+        ]
+
+        var request = URLRequest(url: openAIEndpoint, timeoutInterval: 120)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await URLSession.shared.data(for: request)
+        } catch {
+            throw MealPhotoError.network("Couldn't reach OpenAI. Check your connection and try again.")
+        }
+
+        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200 else {
+            let error = json?["error"] as? [String: Any]
+            let message = (error?["message"] as? String) ?? "OpenAI returned an error (\(status))."
+            switch status {
+            case 401, 403: throw MealPhotoError.badKey
+            // 429 is also how OpenAI reports an account with no credit, so pass its message on
+            case 429 where (error?["code"] as? String) == "insufficient_quota": throw MealPhotoError.network(message)
+            case 429, 500...599: throw MealPhotoError.busy
+            default: throw MealPhotoError.network(message)
+            }
+        }
+
+        guard let message = ((json?["choices"] as? [[String: Any]])?.first?["message"]) as? [String: Any] else {
+            throw MealPhotoError.unreadable
+        }
+        if let refusal = message["refusal"] as? String, !refusal.isEmpty { throw MealPhotoError.refused }
+        guard let content = message["content"] as? String,
+              let estimate = try? JSONDecoder().decode(MealEstimate.self, from: Data(content.utf8)) else {
             throw MealPhotoError.unreadable
         }
         guard estimate.is_food else { throw MealPhotoError.notFood }
@@ -329,57 +473,44 @@ struct MealCameraPicker: UIViewControllerRepresentable {
     }
 }
 
-// MARK: - API key sheet
+// MARK: - Meal photo settings
 
-extension ClaudeAPIKey {
-    /// Where keys are created in the Anthropic Console.
-    static let consoleKeysURL = URL(string: "https://console.anthropic.com/settings/keys")!
-
-    /// Rough shape check so a stray clipboard or link value isn't saved as a key.
-    static func looksValid(_ key: String) -> Bool {
-        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.hasPrefix("sk-ant-") && trimmed.count > 20 && !trimmed.contains(" ")
-    }
-
-    /// "sk-ant-…a1b2", for confirming a key without showing it.
-    static func masked(_ key: String) -> String {
-        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        return "sk-ant-…" + trimmed.suffix(4)
-    }
-
-    /// A key carried by `xdripswift://claude-key?key=sk-ant-…`, if this is such a link.
-    static func key(fromLink url: URL) -> String? {
-        guard url.scheme?.lowercased() == "xdripswift", url.host?.lowercased() == "claude-key",
-              let value = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "key" })?.value,
-              looksValid(value) else { return nil }
-        return value.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-}
-
-struct ClaudeAPIKeySheet: View {
+/// Choose Claude or OpenAI and add its key: a button to the provider's key page, a Paste button,
+/// and the model for OpenAI.
+struct MealAISettingsSheet: View {
     var onSaved: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
+    @State private var provider = MealAIProvider.selected
     @State private var key = ""
+    @State private var openAIModel = MealPhotoAnalyzer.openAIModel
+    @State private var savedProviders = Set(MealAIProvider.allCases.filter { AIKeyStore.isSet($0) })
 
-    private var canSave: Bool { ClaudeAPIKey.looksValid(key) }
+    private var typedKeyIsValid: Bool { AIKeyStore.looksValid(key, for: provider) }
+    /// Save works with a new key, or with none typed when this provider already has one.
+    private var canSave: Bool { key.isEmpty ? savedProviders.contains(provider) : typedKeyIsValid }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    Button {
-                        openURL(ClaudeAPIKey.consoleKeysURL)
-                    } label: {
-                        Label("Get a key from Anthropic", systemImage: "arrow.up.right.square")
+                    Picker("Estimate meals with", selection: $provider) {
+                        ForEach(MealAIProvider.allCases) { Text($0.name).tag($0) }
                     }
+                    .pickerStyle(.segmented)
+                    .onChange(of: provider) { _ in key = "" }
                 } footer: {
-                    Text("Opens the Anthropic Console. Sign in, choose Create Key, copy it, then come back here and tap Paste.")
+                    Text("Meal photos are sent to \(provider.company) to estimate carbs and calories, billed to your own \(provider.company) account.")
                 }
 
                 Section {
+                    Button {
+                        openURL(provider.keysURL)
+                    } label: {
+                        Label("Get a key from \(provider.company)", systemImage: "arrow.up.right.square")
+                    }
                     HStack {
-                        SecureField("sk-ant-…", text: $key)
+                        SecureField(savedProviders.contains(provider) ? "Saved – paste to replace" : provider.keyPlaceholder, text: $key)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                         PasteButton(payloadType: String.self) { strings in
@@ -389,32 +520,50 @@ struct ClaudeAPIKeySheet: View {
                         .buttonBorderShape(.capsule)
                     }
                     if !key.isEmpty {
-                        Text(canSave ? "Key \(ClaudeAPIKey.masked(key)) ready to save" : "That doesn't look like an Anthropic API key (they start with sk-ant-).")
+                        Text(typedKeyIsValid
+                             ? "Key \(AIKeyStore.masked(key)) ready to save"
+                             : "That doesn't look like \(provider == .anthropic ? "an Anthropic" : "an OpenAI") API key.")
                             .font(.footnote)
-                            .foregroundStyle(canSave ? Color.secondary : Color(.systemOrange))
+                            .foregroundStyle(typedKeyIsValid ? Color.secondary : Color(.systemOrange))
+                    } else if let saved = AIKeyStore.value(provider), savedProviders.contains(provider) {
+                        Text("Saved: \(AIKeyStore.masked(saved))")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
                     }
+                    if provider == .openai {
+                        LabeledContent("Model") {
+                            TextField("gpt-5", text: $openAIModel)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .multilineTextAlignment(.trailing)
+                        }
+                    }
+                } header: {
+                    Text("\(provider.name) API key")
                 } footer: {
-                    Text("Meal photos are sent to Anthropic's Claude to estimate carbs and calories, billed to your own Anthropic account. The key is stored only in this phone's Keychain.")
+                    Text("Sign in, create a key, copy it, then come back and tap Paste. Keys are stored only in this phone's Keychain.")
                 }
 
-                if ClaudeAPIKey.isSet {
-                    Section {
-                        Button("Remove saved key", role: .destructive) {
-                            ClaudeAPIKey.save("")
-                            dismiss()
+                if !savedProviders.isEmpty {
+                    Section("Saved keys") {
+                        ForEach(MealAIProvider.allCases.filter { savedProviders.contains($0) }) { saved in
+                            Button("Remove \(saved.name) key", role: .destructive) {
+                                AIKeyStore.save("", for: saved)
+                                savedProviders.remove(saved)
+                            }
                         }
-                    } footer: {
-                        Text("A key is saved: \(ClaudeAPIKey.value.map(ClaudeAPIKey.masked) ?? "").")
                     }
                 }
             }
-            .navigationTitle("Claude API key")
+            .navigationTitle("Meal photos")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
-                        ClaudeAPIKey.save(key)
+                        if !key.isEmpty { AIKeyStore.save(key, for: provider) }
+                        MealAIProvider.selected = provider
+                        if provider == .openai { MealPhotoAnalyzer.openAIModel = openAIModel }
                         dismiss()
                         onSaved()
                     }
@@ -426,10 +575,10 @@ struct ClaudeAPIKeySheet: View {
     }
 }
 
-/// Shown when an `xdripswift://claude-key?key=…` link is opened. Any web page or message could
-/// open such a link, so the key is only saved after the person confirms it here.
-struct ClaudeKeyLinkConfirmView: View {
-    let key: String
+/// Shown when an `xdripswift://claude-key?key=…` or `openai-key` link is opened. Any web page or
+/// message could open such a link, so the key is only saved after the person confirms it here.
+struct AIKeyLinkConfirmView: View {
+    let incoming: IncomingAIKey
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -439,23 +588,23 @@ struct ClaudeKeyLinkConfirmView: View {
                     .font(.system(size: 40))
                     .foregroundStyle(ConstantsGlucoseChart.carbsTreatmentColor)
                     .padding(.top, 24)
-                Text("Use this Claude API key?")
+                Text("Use this \(incoming.provider.name) API key?")
                     .font(.title3.weight(.semibold))
-                Text(ClaudeAPIKey.masked(key))
+                Text(AIKeyStore.masked(incoming.key))
                     .font(.system(.body, design: .monospaced))
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
                     .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.08)))
-                Text(ClaudeAPIKey.isSet
-                     ? "It replaces the key already saved. Only save it if you opened this link yourself."
-                     : "xDrip will use it to estimate meals from photos. Only save it if you opened this link yourself.")
+                Text((AIKeyStore.isSet(incoming.provider) ? "It replaces the \(incoming.provider.name) key already saved. " : "")
+                     + "Meal photos will go to \(incoming.provider.company). Only save it if you opened this link yourself.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 24)
                 Spacer()
                 Button {
-                    ClaudeAPIKey.save(key)
+                    AIKeyStore.save(incoming.key, for: incoming.provider)
+                    MealAIProvider.selected = incoming.provider
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
                     dismiss()
                 } label: {
@@ -474,12 +623,6 @@ struct ClaudeKeyLinkConfirmView: View {
         .presentationDetents([.medium])
         .colorScheme(.dark)
     }
-}
-
-/// Identifiable wrapper so the confirmation can be presented with `.sheet(item:)`.
-struct ClaudeKeyLink: Identifiable {
-    let key: String
-    var id: String { key }
 }
 
 // MARK: - Meal form section
@@ -549,9 +692,9 @@ struct MealPhotoSection: View {
             .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
         } footer: {
             if let estimate {
-                Text("Estimated by Claude from the photo (\(estimate.confidence) confidence). Check the carbs before saving.\(estimate.notes.isEmpty ? "" : " " + estimate.notes)")
+                Text("Estimated by \(MealAIProvider.selected.name) from the photo (\(estimate.confidence) confidence). Check the carbs before saving.\(estimate.notes.isEmpty ? "" : " " + estimate.notes)")
             } else if image == nil {
-                Text("Snap your meal and Claude will estimate its carbs and calories.")
+                Text("Snap your meal and \(MealAIProvider.selected.name) will estimate its carbs and calories.")
             }
         }
         .fullScreenCover(isPresented: $showsCamera) {
@@ -559,7 +702,7 @@ struct MealPhotoSection: View {
                 .ignoresSafeArea()
         }
         .sheet(isPresented: $showsKeySheet) {
-            ClaudeAPIKeySheet(onSaved: analyzePending)
+            MealAISettingsSheet(onSaved: analyzePending)
         }
         .onChange(of: libraryItem) { item in
             guard let item else { return }
@@ -600,7 +743,7 @@ struct MealPhotoSection: View {
 
     private func analyzePending() {
         guard let jpeg = pendingJPEG else { return }
-        guard ClaudeAPIKey.isSet else {
+        guard AIKeyStore.isSet(MealAIProvider.selected) else {
             errorText = MealPhotoError.noKey.errorDescription
             showsKeySheet = true
             return

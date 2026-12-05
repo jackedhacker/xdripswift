@@ -220,10 +220,16 @@ struct LogAddChooserView: View {
 
     static let moreTypes: [TreatmentType] = TreatmentEditorViewModel.supportedTreatmentTypes.filter { !$0.isMealOrWorkout }
 
+    /// "Claude", "OpenAI" or "Not set" for the Meal photos row.
+    static var currentMealAIStatus: String {
+        let provider = MealAIProvider.selected
+        return AIKeyStore.isSet(provider) ? provider.name : "Not set"
+    }
+
     @State private var pushedKind: LogEntryKind?
     @State private var importsHealthWorkouts = HealthWorkoutImporter.shared.isEnabled
     @State private var showsClaudeKeySheet = false
-    @State private var hasClaudeKey = ClaudeAPIKey.isSet
+    @State private var mealAIStatus = LogAddChooserView.currentMealAIStatus
 
     var body: some View {
         List {
@@ -262,17 +268,17 @@ struct LogAddChooserView: View {
             Section {
                 Button { showsClaudeKeySheet = true } label: {
                     LabeledContent {
-                        Text(hasClaudeKey ? "Added" : "Not set").foregroundStyle(.secondary)
+                        Text(mealAIStatus).foregroundStyle(.secondary)
                     } label: {
                         Label {
-                            Text("Meal photos with Claude").foregroundStyle(ConstantsAppColors.rowTitleText)
+                            Text("Meal photos").foregroundStyle(ConstantsAppColors.rowTitleText)
                         } icon: {
                             Image(systemName: "camera.fill").foregroundStyle(ConstantsGlucoseChart.carbsTreatmentColor)
                         }
                     }
                 }
             } footer: {
-                Text("Add your Anthropic API key to estimate carbs and calories from a meal photo.")
+                Text("Add a Claude or OpenAI API key to estimate carbs and calories from a meal photo.")
             }
 
             Section("More") {
@@ -293,8 +299,8 @@ struct LogAddChooserView: View {
         }
         .listStyle(.insetGrouped)
         .ipadReadableContentWidth(720)
-        .sheet(isPresented: $showsClaudeKeySheet, onDismiss: { hasClaudeKey = ClaudeAPIKey.isSet }) {
-            ClaudeAPIKeySheet()
+        .sheet(isPresented: $showsClaudeKeySheet, onDismiss: { mealAIStatus = Self.currentMealAIStatus }) {
+            MealAISettingsSheet()
         }
         .navigationTitle("Log")
         .navigationBarTitleDisplayMode(.inline)

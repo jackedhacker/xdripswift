@@ -747,6 +747,8 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
                 excursionColumn(title: "Highs", totals: summary.highs, color: CalmHomePalette.high, tile: CalmHomePalette.sandTile, days: summary.days)
                 excursionColumn(title: "Lows", totals: summary.lows, color: CalmHomePalette.low, tile: CalmHomePalette.lowPill.opacity(0.35), days: summary.days)
             }
+            // both tiles take the height of the taller one
+            .fixedSize(horizontal: false, vertical: true)
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("When they happen")
@@ -822,7 +824,7 @@ struct CalmHomeView<Banner: View, Therapy: View>: View {
                     .foregroundStyle(change <= 0 ? CalmHomePalette.line : CalmHomePalette.high)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(14)
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(tile))
     }

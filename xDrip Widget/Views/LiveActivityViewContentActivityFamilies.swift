@@ -33,11 +33,11 @@ struct LiveActivityViewContentActivityFamiliesState: View {
 
     var body: some View {
         ZStack {
-            AccessoryWidgetBackground()
-                .cornerRadius(8)
-
+            // fork: a fully opaque card. When the watch card is tapped, watchOS can render the
+            // iPhone (medium) layout behind it, and any translucency let that chart show through
+            // as a second, offset graph.
             RoundedRectangle(cornerRadius: 8)
-                .fill(CalmPalette.background.opacity(0.92))
+                .fill(CalmPalette.background)
 
             if state.showsSensorWarmupStatus, let endDate = state.sensorWarmupEndDate {
                 GeometryReader { geometry in
@@ -60,7 +60,8 @@ struct LiveActivityViewContentActivityFamiliesState: View {
         .contentTransition(.identity)
         .transaction { $0.animation = nil }
         .id(state.bgReadingDates.last)
-        .activityBackgroundTint(.clear)
+        .background(CalmPalette.background)
+        .activityBackgroundTint(CalmPalette.background)
     }
 
     private var chartContent: some View {

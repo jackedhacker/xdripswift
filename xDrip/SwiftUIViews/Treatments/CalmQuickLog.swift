@@ -358,8 +358,10 @@ struct CalmQuickLogView: View {
         .onChange(of: libraryItem) { item in
             guard let item else { return }
             Task {
-                if let data = try? await item.loadTransferable(type: Data.self), let picked = UIImage(data: data)?.calmDownscaled(maxDimension: 2048) {
-                    await MainActor.run { photo = picked }
+                if let loaded = await MealPhotoLoader.load(item) {
+                    await MainActor.run { photo = loaded.image }
+                } else {
+                    await MainActor.run { errorText = MealPhotoLoader.failureMessage }
                 }
                 await MainActor.run { libraryItem = nil }
             }

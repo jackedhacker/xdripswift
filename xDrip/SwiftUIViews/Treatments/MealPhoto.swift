@@ -515,8 +515,13 @@ final class MealCameraPresenter: NSObject, UIImagePickerControllerDelegate, UINa
 
     static var isAvailable: Bool { UIImagePickerController.isSourceTypeAvailable(.camera) }
 
-    static func present(onPick: @escaping (UIImage) -> Void) {
+    static func present(onPick: @escaping (UIImage) -> Void, attempt: Int = 0) {
         guard isAvailable, let top = topViewController() else { return }
+        // a menu or sheet still animating would make UIKit ignore the request, so wait for it
+        if top.transitionCoordinator != nil || top.isBeingPresented || top.isBeingDismissed, attempt < 5 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { present(onPick: onPick, attempt: attempt + 1) }
+            return
+        }
         let presenter = MealCameraPresenter(onPick: onPick)
         current = presenter
         let picker = UIImagePickerController()
@@ -537,7 +542,7 @@ final class MealCameraPresenter: NSObject, UIImagePickerControllerDelegate, UINa
     }
 
     func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
-        let image = (info[.originalImage] as? UIImage).map { $0.calmDownscaled(maxDimension: 2048) }
+        let image = autoreleasepool { (info[.originalImage] as? UIImage).map { $0.calmDownscaled(maxDimension: 2048) } }
         picker.dismiss(animated: true) {
             if let image { self.onPick(image) }
             Self.current = nil
@@ -549,6 +554,32 @@ final class MealCameraPresenter: NSObject, UIImagePickerControllerDelegate, UINa
     }
 }
 
+/// Loads a photo picked from the library without ever decoding it at full size: a 48 MP photo
+/// decoded whole needs about 200 MB, enough for iOS to close the app. ImageIO reads a small copy
+/// straight from the file instead, off the main thread.
+enum MealPhotoLoader {
+    static let failureMessage = "Couldn't load that photo. If it's in iCloud, open it in Photos first, then try again."
+
+    static func load(_ item: PhotosPickerItem, maxDimension: CGFloat = 2048) async -> (image: UIImage, data: Data)? {
+        guard let data = try? await item.loadTransferable(type: Data.self) else { return nil }
+        let image = await Task.detached(priority: .userInitiated) { downsample(data, maxDimension: maxDimension) }.value
+        return image.map { ($0, data) }
+    }
+
+    static func downsample(_ data: Data, maxDimension: CGFloat) -> UIImage? {
+        let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions) else { return nil }
+        let options = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxDimension,
+        ] as CFDictionary
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else { return nil }
+        return UIImage(cgImage: cgImage)
+    }
+}
+
 extension UIImage {
     /// A copy no larger than `maxDimension` on its long side, upright, at scale 1.
     func calmDownscaled(maxDimension: CGFloat) -> UIImage {
@@ -557,6 +588,8 @@ extension UIImage {
         let target = CGSize(width: (size.width * factor).rounded(), height: (size.height * factor).rounded())
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
+        // HDR photos would otherwise get a 16-bit buffer, twice the memory, for no visible gain here
+        format.preferredRange = .standard
         return UIGraphicsImageRenderer(size: target, format: format).image { _ in draw(in: CGRect(origin: .zero, size: target)) }
     }
 }
@@ -1001,8 +1034,10 @@ struct MealPhotoSection: View {
         .onChange(of: libraryItem) { item in
             guard let item else { return }
             Task {
-                if let data = try? await item.loadTransferable(type: Data.self), let picked = UIImage(data: data)?.calmDownscaled(maxDimension: 2048) {
-                    await MainActor.run { use(picked, captureDate: MealPhotoAnalyzer.captureDate(of: data)) }
+                if let loaded = await MealPhotoLoader.load(item) {
+                    await MainActor.run { use(loaded.image, captureDate: MealPhotoAnalyzer.captureDate(of: loaded.data)) }
+                } else {
+                    await MainActor.run { errorText = MealPhotoLoader.failureMessage }
                 }
                 await MainActor.run { libraryItem = nil }
             }

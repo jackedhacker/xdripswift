@@ -133,25 +133,59 @@ struct CalmNutritionHistory: Equatable {
     }
 }
 
-/// Home screen card: one nutrient per day over 7, 14 or 30 days, with the average and the label's
-/// daily value.
+/// Daily targets for each nutrient. A food goal from the Goals card wins; otherwise the person's own
+/// target, or the US label daily value (50 g for sugars, the added-sugar value).
+enum CalmNutritionTargets {
+    private static let key = "calmNutritionTargets"
+    static let didChangeNotification = Notification.Name("CalmNutritionTargets.didChange")
+
+    /// Rows in the order they're shown.
+    static let order: [CalmNutrient] = [.calories, .carbs, .sugar, .fiber, .protein, .fat, .saturatedFat, .sodium, .cholesterol]
+
+    static func defaultTarget(_ nutrient: CalmNutrient) -> Double { nutrient.dailyValue ?? 50 }
+
+    private static var stored: [String: Double] {
+        (UserDefaults.standard.dictionary(forKey: key) as? [String: Double]) ?? [:]
+    }
+
+    static func goal(_ nutrient: CalmNutrient) -> CalmGoal? {
+        guard let kind = CalmGoalKind(rawValue: nutrient.rawValue) else { return nil }
+        return CalmGoalStore.goals.first { $0.kind == kind }
+    }
+
+    static func target(_ nutrient: CalmNutrient) -> Double {
+        goal(nutrient)?.target ?? stored[nutrient.rawValue] ?? defaultTarget(nutrient)
+    }
+
+    static func set(_ value: Double?, for nutrient: CalmNutrient) {
+        var all = stored
+        all[nutrient.rawValue] = value
+        UserDefaults.standard.set(all, forKey: key)
+        NotificationCenter.default.post(name: didChangeNotification, object: nil)
+    }
+}
+
+/// Home screen card: every nutrient against its daily target, for today or as a daily average.
+/// Tapping a nutrient shows its days as bars.
 struct CalmNutritionCard: View {
     let history: CalmNutritionHistory
 
-    @AppStorage("calmNutritionMetric") private var metricRaw = CalmNutrient.calories.rawValue
-    @AppStorage("calmNutritionDays") private var days = 14
+    /// 1 means today.
+    @AppStorage("calmNutritionPeriod") private var days = 1
+    @State private var expanded: CalmNutrient?
+    @State private var showsTargets = false
+    @State private var targetsRevision = 0
 
-    private var metric: CalmNutrient { CalmNutrient(rawValue: metricRaw) ?? .calories }
+    private var today: CalmNutritionDay? { history.days.last }
 
-    private var shownDays: [CalmNutritionDay] { Array(history.days.suffix(days)) }
-
-    private var values: [(date: Date, value: Double)] {
-        shownDays.compactMap { day in metric.value(day).map { (day.date, $0) } }
+    /// Today's total, or the average over the days that have data.
+    private func amount(_ nutrient: CalmNutrient) -> Double? {
+        if days == 1 { return today.flatMap { nutrient.value($0) } }
+        let values = history.days.suffix(days).compactMap { nutrient.value($0) }
+        return values.isEmpty ? nil : values.reduce(0, +) / Double(values.count)
     }
 
-    private var average: Double? {
-        values.isEmpty ? nil : values.map(\.value).reduce(0, +) / Double(values.count)
-    }
+    private var daysWithData: Int { history.days.suffix(days).filter { $0.meals > 0 }.count }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -160,96 +194,42 @@ struct CalmNutritionCard: View {
                     .font(.system(size: 28, weight: .regular, design: .serif))
                     .foregroundStyle(CalmHomePalette.ink)
                 Spacer()
-                HStack(spacing: 2) {
-                    ForEach([7, 14, 30], id: \.self) { option in
-                        Button {
-                            withAnimation(.easeOut(duration: 0.18)) { days = option }
-                        } label: {
-                            Text("\(option)d")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(days == option ? Color.white : CalmHomePalette.secondaryInk)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(Capsule().fill(days == option ? CalmHomePalette.hero : Color.clear))
-                        }
-                        .buttonStyle(.plain)
+                Button { showsTargets = true } label: {
+                    Label("Targets", systemImage: "target")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(CalmHomePalette.line)
+                }
+                .buttonStyle(.plain)
+            }
+
+            HStack(spacing: 2) {
+                ForEach([1, 7, 14, 30], id: \.self) { option in
+                    Button {
+                        withAnimation(.easeOut(duration: 0.18)) { days = option }
+                    } label: {
+                        Text(option == 1 ? "Today" : "\(option)d")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(days == option ? Color.white : CalmHomePalette.secondaryInk)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                            .background(Capsule().fill(days == option ? CalmHomePalette.hero : Color.clear))
                     }
+                    .buttonStyle(.plain)
                 }
-                .padding(2)
-                .background(Capsule().fill(CalmHomePalette.segmentTrack))
             }
+            .padding(2)
+            .background(Capsule().fill(CalmHomePalette.segmentTrack))
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(CalmNutrient.allCases) { nutrient in
-                        Button {
-                            withAnimation(.easeOut(duration: 0.18)) { metricRaw = nutrient.rawValue }
-                        } label: {
-                            Text(nutrient.title)
-                                .font(.system(size: 14, weight: metric == nutrient ? .semibold : .regular))
-                                .foregroundStyle(metric == nutrient ? CalmHomePalette.ink : CalmHomePalette.secondaryInk)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 7)
-                                .background(Capsule().fill(metric == nutrient ? CalmHomePalette.steadyPill : CalmHomePalette.segmentTrack))
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
+            Text(subtitle)
+                .font(.system(size: 12))
+                .foregroundStyle(CalmHomePalette.secondaryInk)
 
-            headline
-
-            Chart {
-                ForEach(values, id: \.date) { item in
-                    BarMark(
-                        x: .value("Day", item.date, unit: .day),
-                        y: .value(metric.title, item.value)
-                    )
-                    .foregroundStyle(barColor(item.value))
-                    .cornerRadius(4)
-                }
-                if let average {
-                    RuleMark(y: .value("Average", average))
-                        .foregroundStyle(CalmHomePalette.ink.opacity(0.45))
-                        .lineStyle(StrokeStyle(lineWidth: 1.5))
-                }
-                if let dailyValue = metric.dailyValue {
-                    RuleMark(y: .value("Daily value", dailyValue))
-                        .foregroundStyle(CalmHomePalette.high.opacity(0.8))
-                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 4]))
-                        .annotation(position: .top, alignment: .trailing, spacing: 2) {
-                            Text("Daily value")
-                                .font(.system(size: 10))
-                                .foregroundStyle(CalmHomePalette.high)
-                        }
+            VStack(spacing: 12) {
+                ForEach(CalmNutritionTargets.order) { nutrient in
+                    row(nutrient)
                 }
             }
-            .chartXScale(domain: (shownDays.first?.date ?? Date()) ... (shownDays.last.map { Calendar.current.date(byAdding: .day, value: 1, to: $0.date) ?? $0.date } ?? Date()))
-            .chartXAxis {
-                AxisMarks(values: .stride(by: .day, count: days <= 7 ? 1 : (days <= 14 ? 2 : 5))) { _ in
-                    AxisValueLabel(format: days <= 7 ? .dateTime.weekday(.narrow) : .dateTime.day(), centered: true)
-                        .font(.system(size: 11))
-                        .foregroundStyle(CalmHomePalette.secondaryInk)
-                }
-            }
-            .chartYAxis {
-                AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { _ in
-                    AxisGridLine().foregroundStyle(CalmHomePalette.guide.opacity(0.4))
-                    AxisValueLabel()
-                        .font(.system(size: 11))
-                        .foregroundStyle(CalmHomePalette.secondaryInk)
-                }
-            }
-            .frame(height: 150)
-            .overlay {
-                if values.isEmpty {
-                    Text(metric == .carbs ? "No meals logged in this period" : "No \(metric.title.lowercased()) estimates yet. Add a meal photo or description to see them.")
-                        .font(.system(size: 13))
-                        .foregroundStyle(CalmHomePalette.secondaryInk)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 20)
-                }
-            }
+            .id(targetsRevision)
         }
         .padding(20)
         .background(
@@ -257,41 +237,203 @@ struct CalmNutritionCard: View {
                 .fill(CalmHomePalette.card)
                 .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(CalmHomePalette.border, lineWidth: 1))
         )
+        .sheet(isPresented: $showsTargets) { CalmNutritionTargetsView() }
+        .onReceive(NotificationCenter.default.publisher(for: CalmNutritionTargets.didChangeNotification)) { _ in targetsRevision += 1 }
+        .onReceive(NotificationCenter.default.publisher(for: CalmGoalStore.didChangeNotification)) { _ in targetsRevision += 1 }
     }
 
-    @ViewBuilder
-    private var headline: some View {
-        if let average {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(average.formatted(.number.precision(.fractionLength(0))))
-                        .font(.system(size: 30, weight: .regular, design: .serif))
-                        .foregroundStyle(CalmHomePalette.ink)
-                    Text("\(metric.unit) a day on average")
-                        .font(.system(size: 14))
-                        .foregroundStyle(CalmHomePalette.secondaryInk)
+    private var subtitle: String {
+        if days == 1 {
+            let meals = today?.meals ?? 0
+            return meals == 0 ? "Nothing logged yet today" : "So far today · \(meals) \(meals == 1 ? "entry" : "entries")"
+        }
+        return "Daily average · \(daysWithData) of \(days) days logged"
+    }
+
+    private func row(_ nutrient: CalmNutrient) -> some View {
+        let target = CalmNutritionTargets.target(nutrient)
+        let value = amount(nutrient)
+        let fraction = value.map { $0 / max(target, 1) } ?? 0
+        let isOpen = expanded == nutrient
+        return VStack(alignment: .leading, spacing: 6) {
+            Button {
+                withAnimation(.easeOut(duration: 0.2)) { expanded = isOpen ? nil : nutrient }
+            } label: {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Text(nutrient.title)
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(CalmHomePalette.ink)
+                        Spacer(minLength: 6)
+                        Text(value.map { Self.number($0) } ?? "–")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(CalmHomePalette.ink)
+                            .monospacedDigit()
+                        Text("/ \(Self.number(target)) \(nutrient.unit)")
+                            .font(.system(size: 13))
+                            .foregroundStyle(CalmHomePalette.secondaryInk)
+                            .monospacedDigit()
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(CalmHomePalette.secondaryInk)
+                            .rotationEffect(.degrees(isOpen ? 180 : 0))
+                    }
+                    GeometryReader { geometry in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(CalmHomePalette.segmentTrack)
+                            Capsule()
+                                .fill(color(nutrient, fraction: fraction))
+                                .frame(width: geometry.size.width * min(max(fraction, 0), 1))
+                        }
+                    }
+                    .frame(height: 7)
+                    Text(status(nutrient, value: value, target: target))
+                        .font(.system(size: 11))
+                        .foregroundStyle(statusColor(nutrient, fraction: fraction, hasValue: value != nil))
                 }
-                Text(summaryLine(average: average))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if isOpen {
+                chart(nutrient, target: target)
+                    .transition(.opacity)
+            }
+        }
+    }
+
+    private static func number(_ value: Double) -> String {
+        value.formatted(.number.precision(.fractionLength(0)))
+    }
+
+    /// Fiber and protein fill toward a goal; the rest are limits that turn amber past the target.
+    private func color(_ nutrient: CalmNutrient, fraction: Double) -> Color {
+        if nutrient.isGoal { return fraction >= 1 ? CalmHomePalette.steadyPill : CalmHomePalette.line }
+        return fraction > 1 ? CalmHomePalette.high : CalmHomePalette.line
+    }
+
+    private func statusColor(_ nutrient: CalmNutrient, fraction: Double, hasValue: Bool) -> Color {
+        guard hasValue, !nutrient.isGoal, fraction > 1 else { return CalmHomePalette.secondaryInk }
+        return CalmHomePalette.high
+    }
+
+    private func status(_ nutrient: CalmNutrient, value: Double?, target: Double) -> String {
+        let source = CalmNutritionTargets.goal(nutrient) != nil ? " · your goal" : ""
+        guard let value else { return "No estimate yet\(source)" }
+        let gap = target - value
+        let unit = nutrient.unit
+        if nutrient.isGoal {
+            return (gap <= 0 ? "Target reached" : "\(Self.number(gap)) \(unit) to go") + source
+        }
+        return (gap >= 0 ? "\(Self.number(gap)) \(unit) left" : "\(Self.number(-gap)) \(unit) over") + source
+    }
+
+    /// The nutrient per day, with the target as a dashed line. Today shows the last 7 days.
+    private func chart(_ nutrient: CalmNutrient, target: Double) -> some View {
+        let span = days == 1 ? 7 : days
+        let shown = Array(history.days.suffix(span))
+        let values = shown.compactMap { day in nutrient.value(day).map { (date: day.date, value: $0) } }
+        return Chart {
+            ForEach(values, id: \.date) { item in
+                BarMark(x: .value("Day", item.date, unit: .day), y: .value(nutrient.title, item.value))
+                    .foregroundStyle(color(nutrient, fraction: item.value / max(target, 1)))
+                    .cornerRadius(4)
+            }
+            RuleMark(y: .value("Target", target))
+                .foregroundStyle(CalmHomePalette.high.opacity(0.8))
+                .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 4]))
+        }
+        .chartXScale(domain: (shown.first?.date ?? Date()) ... (shown.last.map { Calendar.current.date(byAdding: .day, value: 1, to: $0.date) ?? $0.date } ?? Date()))
+        .chartXAxis {
+            AxisMarks(values: .stride(by: .day, count: span <= 7 ? 1 : (span <= 14 ? 2 : 5))) { _ in
+                AxisValueLabel(format: span <= 7 ? .dateTime.weekday(.narrow) : .dateTime.day(), centered: true)
+                    .font(.system(size: 11))
+                    .foregroundStyle(CalmHomePalette.secondaryInk)
+            }
+        }
+        .chartYAxis {
+            AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { _ in
+                AxisGridLine().foregroundStyle(CalmHomePalette.guide.opacity(0.4))
+                AxisValueLabel().font(.system(size: 11)).foregroundStyle(CalmHomePalette.secondaryInk)
+            }
+        }
+        .frame(height: 120)
+        .padding(.top, 4)
+        .overlay {
+            if values.isEmpty {
+                Text("No \(nutrient.title.lowercased()) estimates in this period")
                     .font(.system(size: 12))
                     .foregroundStyle(CalmHomePalette.secondaryInk)
             }
         }
     }
+}
 
-    private func summaryLine(average: Double) -> String {
-        var parts = ["\(values.count) of \(days) days with data"]
-        if let dailyValue = metric.dailyValue {
-            let percent = Int((average / dailyValue * 100).rounded())
-            parts.append("\(percent)% of the daily value")
+/// Set a daily target for each nutrient.
+struct CalmNutritionTargetsView: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var texts: [CalmNutrient: String] = [:]
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    ForEach(CalmNutritionTargets.order) { nutrient in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(nutrient.title)
+                                Text(nutrient.isGoal ? "Aim to reach" : "Aim to stay under")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if let goal = CalmNutritionTargets.goal(nutrient) {
+                                Text("\(goal.target.formatted(.number.precision(.fractionLength(0)))) \(nutrient.unit)")
+                                    .foregroundStyle(.secondary)
+                                Text("Goal").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                            } else {
+                                TextField("\(Int(CalmNutritionTargets.defaultTarget(nutrient)))", text: binding(nutrient))
+                                    .keyboardType(.numberPad)
+                                    .multilineTextAlignment(.trailing)
+                                    .frame(width: 80)
+                                Text(nutrient.unit).foregroundStyle(.secondary).frame(width: 34, alignment: .leading)
+                            }
+                        }
+                    }
+                } footer: {
+                    Text("Starting values are the daily values on US nutrition labels, with 50 g for sugars. A food goal on the Goals card sets that target instead.")
+                }
+                Section {
+                    Button("Reset to label values") {
+                        for nutrient in CalmNutritionTargets.order { texts[nutrient] = "" }
+                    }
+                }
+            }
+            .navigationTitle("Daily targets")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        for nutrient in CalmNutritionTargets.order where CalmNutritionTargets.goal(nutrient) == nil {
+                            let value = Double((texts[nutrient] ?? "").trimmingCharacters(in: .whitespaces))
+                            CalmNutritionTargets.set(value.flatMap { $0 > 0 ? $0 : nil }, for: nutrient)
+                        }
+                        dismiss()
+                    }
+                }
+            }
+            .onAppear {
+                for nutrient in CalmNutritionTargets.order {
+                    let target = CalmNutritionTargets.target(nutrient)
+                    texts[nutrient] = target == CalmNutritionTargets.defaultTarget(nutrient) ? "" : String(Int(target.rounded()))
+                }
+            }
         }
-        return parts.joined(separator: " · ")
     }
 
-    /// Over the daily value is amber for limits; under it is amber for goals.
-    private func barColor(_ value: Double) -> Color {
-        guard let dailyValue = metric.dailyValue else { return CalmHomePalette.line }
-        let concerning = metric.isGoal ? value < dailyValue * 0.5 : value > dailyValue
-        return concerning ? CalmHomePalette.high : CalmHomePalette.line
+    private func binding(_ nutrient: CalmNutrient) -> Binding<String> {
+        Binding(get: { texts[nutrient] ?? "" }, set: { texts[nutrient] = $0.filter(\.isNumber) })
     }
 }
 

@@ -39,6 +39,7 @@ struct CalmLogDraft: Identifiable, Equatable {
             parts.append(LogGlucoseResponse.durationText(minutes: Int(amount.rounded())))
         } else {
             if amount > 0 { parts.append("\(Int(amount.rounded())) g carbs") }
+            if let sugar { parts.append("\(Int(sugar.rounded())) g sugar") }
             if let calories { parts.append("\(Int(calories.rounded())) kcal") }
             if let protein, protein >= 1 { parts.append("\(Int(protein.rounded())) g protein") }
         }

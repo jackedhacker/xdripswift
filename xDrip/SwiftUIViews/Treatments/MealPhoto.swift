@@ -983,7 +983,7 @@ struct MealPhotoSection: View {
     private func estimateSummary(_ estimate: MealEstimate) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(estimate.name).font(.headline)
-            Text("\(Int(estimate.carbs_g.rounded())) g carbs · \(Int(estimate.calories_kcal.rounded())) kcal")
+            Text("\(Int(estimate.carbs_g.rounded())) g carbs · \(Int(estimate.sugar_g.rounded())) g sugar · \(Int(estimate.calories_kcal.rounded())) kcal")
                 .font(.subheadline.weight(.semibold))
             HStack(spacing: 5) {
                 Circle()

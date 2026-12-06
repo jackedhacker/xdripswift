@@ -91,6 +91,7 @@ enum CalmCoachContext {
                 if let protein = nutrition.protein { facts.append("protein \(whole(protein)) g") }
                 if let fat = nutrition.fat { facts.append("fat \(whole(fat)) g") }
                 if let fiber = nutrition.fiber { facts.append("fiber \(whole(fiber)) g") }
+                if let sugar = nutrition.sugar { facts.append("sugar \(whole(sugar)) g") }
                 if !facts.isEmpty { parts.append(facts.joined(separator: ", ")) }
                 if let details = nutrition.details, !details.isEmpty { parts.append("note: \(details.prefix(80))") }
             }
@@ -338,7 +339,7 @@ enum CalmCoachClient {
 
         You can log things for them. When they tell you they ate, drank or did a workout, or ask you \
         to log something (including what's in a photo they sent), end the reply with one line exactly \
-        like `LOG: {"kind":"meal","name":"Chicken burrito bowl","carbs_g":55,"calories_kcal":650,"protein_g":35,"fat_g":22,"fiber_g":9,"minutes_ago":20}`. \
+        like `LOG: {"kind":"meal","name":"Chicken burrito bowl","carbs_g":55,"calories_kcal":650,"protein_g":35,"fat_g":22,"fiber_g":9,"sugar_g":6,"minutes_ago":20}`. \
         kind is meal, drink or workout; for a workout use "minutes" for how long it lasted and leave \
         out the nutrition. Estimate the numbers as you would for a food log, rounding carbs to 5 g, \
         and use minutes_ago for when it happened (0 if now). The app shows a button to confirm, so \
@@ -495,6 +496,7 @@ struct CalmCoachLogSuggestion: Decodable, Equatable {
     var protein_g: Double?
     var fat_g: Double?
     var fiber_g: Double?
+    var sugar_g: Double?
     /// Workouts: how long.
     var minutes: Double?
     /// How long before the message it happened.
@@ -521,6 +523,7 @@ struct CalmCoachLogSuggestion: Decodable, Equatable {
             parts.append("\(Int((minutes ?? 30).rounded())) min")
         } else {
             if let carbs_g { parts.append("\(Int(carbs_g.rounded())) g carbs") }
+            if let sugar_g { parts.append("\(Int(sugar_g.rounded())) g sugar") }
             if let calories_kcal { parts.append("\(Int(calories_kcal.rounded())) kcal") }
             if let protein_g { parts.append("\(Int(protein_g.rounded())) g protein") }
         }
@@ -826,6 +829,7 @@ struct CalmCoachView: View {
         draft.protein = item.protein_g
         draft.fat = item.fat_g
         draft.fiber = item.fiber_g
+        draft.sugar = item.sugar_g
         draft.details = "Logged with Kelex"
         let photo = index > 0 ? conversation?.messages[index - 1].imageData : nil
         guard CalmLogWriter.save(draft, photo: kind.isFood ? photo : nil, coreDataManager: coreDataManager) != nil else {

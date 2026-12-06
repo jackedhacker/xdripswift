@@ -370,6 +370,13 @@ private struct TreatmentRowView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             mainRow
+            if let nutritionText {
+                Text(nutritionText)
+                    .font(.footnote)
+                    .foregroundStyle(Color(.colorTertiary))
+                    .lineLimit(1)
+                    .padding(.leading, 2)
+            }
             if let response {
                 HStack(spacing: 6) {
                     Circle().fill(response.tone.darkColor).frame(width: 6, height: 6)
@@ -381,7 +388,18 @@ private struct TreatmentRowView: View {
                 .padding(.leading, 2)
             }
         }
-        .padding(.vertical, response == nil ? 0 : 2)
+        .padding(.vertical, response == nil && nutritionText == nil ? 0 : 2)
+    }
+
+    /// "650 kcal · 12 g sugar · 35 g protein" for meals and drinks with an estimate.
+    private var nutritionText: String? {
+        guard treatment.treatmentType == .Carbs, let nutrition = MealNutritionStore.nutrition(for: treatment.objectID) else { return nil }
+        var parts: [String] = []
+        if let calories = nutrition.calories { parts.append("\(Int(calories.rounded())) kcal") }
+        if let sugar = nutrition.sugar { parts.append("\(Int(sugar.rounded())) g sugar") }
+        if let protein = nutrition.protein, protein >= 1 { parts.append("\(Int(protein.rounded())) g protein") }
+        if let fiber = nutrition.fiber, fiber >= 1 { parts.append("\(Int(fiber.rounded())) g fiber") }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     private var mainRow: some View {

@@ -907,6 +907,35 @@ struct MealPhotoSection: View {
                 .padding(.vertical, 4)
             }
 
+            if let estimate, !isAnalyzing {
+                MealNutritionGrid(
+                    calories: estimate.calories_kcal, carbs: estimate.carbs_g, sugar: estimate.sugar_g,
+                    fiber: estimate.fiber_g, protein: estimate.protein_g, fat: estimate.fat_g,
+                    saturatedFat: estimate.saturated_fat_g, cholesterol: estimate.cholesterol_mg, sodium: estimate.sodium_mg
+                )
+                .padding(.vertical, 4)
+                if !estimate.items.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("What Kelex sees").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        ForEach(Array(estimate.items.enumerated()), id: \.offset) { _, item in
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(item.food).font(.subheadline)
+                                Text(item.portion).font(.caption).foregroundStyle(.secondary)
+                                Spacer(minLength: 8)
+                                Text("\(Int(item.carbs_g.rounded())) g carbs").font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+                if !estimate.notes.isEmpty || !estimate.confidence.isEmpty {
+                    Text([estimate.confidence.isEmpty ? nil : "\(estimate.confidence.capitalized) confidence", estimate.notes.isEmpty ? nil : estimate.notes].compactMap { $0 }.joined(separator: ". "))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
             HStack(alignment: .top, spacing: 8) {
                 TextField("Describe it (optional): ate half, dressing on the side, oat milk…", text: $details, axis: .vertical)
                     .lineLimit(1...5)
@@ -993,12 +1022,6 @@ struct MealPhotoSection: View {
                     .font(.caption)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if !estimate.items.isEmpty {
-                Text(estimate.items.map { "\($0.food) (\($0.portion))" }.joined(separator: ", "))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
         }
     }
 
@@ -1056,6 +1079,50 @@ private extension View {
             self.symbolEffect(.pulse, isActive: isActive)
         } else {
             self
+        }
+    }
+}
+
+
+/// Every nutrient of an estimate at a glance, in small tiles. Missing values are left out.
+struct MealNutritionGrid: View {
+    var calories: Double?
+    var carbs: Double?
+    var sugar: Double?
+    var fiber: Double?
+    var protein: Double?
+    var fat: Double?
+    var saturatedFat: Double?
+    var cholesterol: Double?
+    var sodium: Double?
+
+    private var tiles: [(label: String, value: Double, unit: String)] {
+        let all: [(String, Double?, String)] = [
+            ("Calories", calories, "kcal"), ("Carbs", carbs, "g"), ("Sugar", sugar, "g"),
+            ("Fiber", fiber, "g"), ("Protein", protein, "g"), ("Fat", fat, "g"),
+            ("Sat. fat", saturatedFat, "g"), ("Cholesterol", cholesterol, "mg"), ("Sodium", sodium, "mg"),
+        ]
+        return all.compactMap { label, value, unit in value.map { (label, $0, unit) } }
+    }
+
+    var body: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+            ForEach(tiles, id: \.label) { tile in
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(tile.label)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    HStack(alignment: .firstTextBaseline, spacing: 2) {
+                        Text("\(Int(tile.value.rounded()))").font(.subheadline.weight(.semibold)).monospacedDigit()
+                        Text(tile.unit).font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(.tertiarySystemFill)))
+            }
         }
     }
 }

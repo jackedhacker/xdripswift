@@ -37,11 +37,9 @@ struct CalmLogDraft: Identifiable, Equatable {
         var parts: [String] = []
         if kind == .workout {
             parts.append(LogGlucoseResponse.durationText(minutes: Int(amount.rounded())))
-        } else {
+        } else if calories == nil {
+            // with an estimate, the nutrition grid under the card shows the numbers
             if amount > 0 { parts.append("\(Int(amount.rounded())) g carbs") }
-            if let sugar { parts.append("\(Int(sugar.rounded())) g sugar") }
-            if let calories { parts.append("\(Int(calories.rounded())) kcal") }
-            if let protein, protein >= 1 { parts.append("\(Int(protein.rounded())) g protein") }
         }
         let ago = Date().timeIntervalSince(date)
         parts.append(ago < 5 * 60 ? "now" : "\(ago.calmDurationText) ago")
@@ -503,6 +501,7 @@ struct CalmQuickLogView: View {
                 Text("Kelex prepared these").font(.headline)
             }
             ForEach(drafts) { draft in
+              VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 12) {
                     Image(systemName: draft.kind.systemImage)
                         .font(.system(size: 18))
@@ -522,6 +521,14 @@ struct CalmQuickLogView: View {
                     }
                     .accessibilityLabel("Remove \(draft.name)")
                 }
+                if draft.kind.isFood {
+                    MealNutritionGrid(
+                        calories: draft.calories, carbs: draft.amount, sugar: draft.sugar,
+                        fiber: draft.fiber, protein: draft.protein, fat: draft.fat,
+                        saturatedFat: draft.saturatedFat, cholesterol: draft.cholesterol, sodium: draft.sodium
+                    )
+                }
+              }
                 .padding(12)
                 .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(.secondarySystemBackground)))
             }

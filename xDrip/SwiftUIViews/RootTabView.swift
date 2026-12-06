@@ -35,6 +35,8 @@ enum IPadLayoutClass: Equatable {
 enum RootOrientationPolicy {
     static func supportedOrientations(isPad: Bool, isHome: Bool, allowsHomeRotation: Bool) -> UIInterfaceOrientationMask {
         if isPad { return .all }
+        // stay upright while talking with Kelex so tilting the phone doesn't swap screens
+        if KelexVoice.isConversationActive { return .portrait }
         return isHome && allowsHomeRotation ? .allButUpsideDown : .portrait
     }
 }
@@ -410,6 +412,9 @@ struct RootTabView: View {
                 updateSupportedOrientations(for: selectedTab)
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: KelexVoice.activeDidChangeNotification)) { _ in
+            updateSupportedOrientations(for: selectedTab)
+        }
         .onChange(of: stateModel.incomingBackupRequest?.id) { requestID in
             if requestID != nil {
                 selectedTab = .settings
@@ -623,7 +628,7 @@ struct RootTabView: View {
         rootController.setNeedsUpdateOfSupportedInterfaceOrientations()
 
         if UIDevice.current.userInterfaceIdiom != .pad,
-           tab != .home,
+           tab != .home || KelexVoice.isConversationActive,
            windowScene.interfaceOrientation.isLandscape {
             windowScene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait))
         }

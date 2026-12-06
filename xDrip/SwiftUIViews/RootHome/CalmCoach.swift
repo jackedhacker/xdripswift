@@ -1110,7 +1110,10 @@ struct CalmViewedImage: Identifiable {
 
 /// Back-and-forth by voice: listens until a pause, hands the words over, speaks the answer, then
 /// listens again. Speech is recognized on the phone when it can be.
-@MainActor final class KelexVoice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
+///
+/// It keeps going with the screen locked: the microphone stays running for the whole conversation
+/// (iOS won't restart it from the background), and the app's audio background mode keeps it alive.
+@MainActor final class KelexVoice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate {
     enum Phase: Equatable { case idle, listening, thinking, speaking }
 
     @Published private(set) var phase: Phase = .idle
@@ -1122,14 +1125,23 @@ struct CalmViewedImage: Identifiable {
     /// Called with what was said once they pause.
     var onUtterance: ((String) -> Void)?
 
+    /// True while a voice conversation is open, so the app stays in portrait.
+    static let activeDidChangeNotification = Notification.Name("KelexVoice.activeDidChange")
+    nonisolated(unsafe) private(set) static var isConversationActive = false {
+        didSet { NotificationCenter.default.post(name: activeDidChangeNotification, object: nil) }
+    }
+
     private let recognizer = SFSpeechRecognizer()
     private let engine = AVAudioEngine()
     private let synthesizer = AVSpeechSynthesizer()
-    private var request: SFSpeechAudioBufferRecognitionRequest?
+    private var player: AVAudioPlayer?
+    private var speechTask: Task<Void, Never>?
     private var task: SFSpeechRecognitionTask?
     private var silenceTimer: Timer?
     private var lastChange = Date()
     private var isActive = false
+    /// The recognition request microphone buffers go to; nil while Kelex thinks or talks.
+    private let sink = KelexAudioSink()
 
     /// How long a pause ends what they're saying.
     private static let pause: TimeInterval = 1.4
@@ -1142,6 +1154,7 @@ struct CalmViewedImage: Identifiable {
     func start() {
         errorText = nil
         isActive = true
+        Self.isConversationActive = true
         SFSpeechRecognizer.requestAuthorization { status in
             Task { @MainActor in
                 guard status == .authorized else {
@@ -1156,7 +1169,9 @@ struct CalmViewedImage: Identifiable {
                             self.phase = .idle
                             return
                         }
+                        guard self.isActive else { return }
                         self.configureSession()
+                        guard self.startMicrophone() else { return }
                         self.listen()
                     }
                 }
@@ -1170,9 +1185,13 @@ struct CalmViewedImage: Identifiable {
     }
 
     func end() {
+        guard isActive || phase != .idle else { return }
         isActive = false
-        stopListening()
-        synthesizer.stopSpeaking(at: .immediate)
+        Self.isConversationActive = false
+        stopRecognition()
+        stopSpeaking()
+        if engine.isRunning { engine.stop() }
+        engine.inputNode.removeTap(onBus: 0)
         phase = .idle
         transcript = ""
         // hand the audio session back to the way the app plays alerts
@@ -1183,7 +1202,7 @@ struct CalmViewedImage: Identifiable {
     func tap() {
         switch phase {
         case .speaking:
-            synthesizer.stopSpeaking(at: .immediate)
+            stopSpeaking()
             listen()
         case .listening:
             finishUtterance()
@@ -1198,11 +1217,22 @@ struct CalmViewedImage: Identifiable {
         let spoken = Self.speakable(text)
         guard !spoken.isEmpty else { listen(); return }
         phase = .speaking
-        let utterance = AVSpeechUtterance(string: spoken)
-        utterance.voice = Self.voice
-        utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 1.02
-        utterance.pitchMultiplier = 0.95
-        synthesizer.speak(utterance)
+        speechTask = Task { @MainActor [weak self] in
+            // a natural voice when there's an OpenAI key; the phone's own voice otherwise
+            if let key = AIKeyStore.value(.openai), let audio = try? await KelexNaturalVoice.audio(for: spoken, key: key) {
+                guard let self, !Task.isCancelled, self.phase == .speaking else { return }
+                if let player = try? AVAudioPlayer(data: audio) {
+                    player.delegate = self
+                    self.player = player
+                    if player.play() { return }
+                }
+            }
+            guard let self, !Task.isCancelled, self.phase == .speaking else { return }
+            let utterance = AVSpeechUtterance(string: spoken)
+            utterance.voice = Self.voice
+            utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 1.02
+            self.synthesizer.speak(utterance)
+        }
     }
 
     func failed(_ message: String) {
@@ -1216,23 +1246,13 @@ struct CalmViewedImage: Identifiable {
         try? session.setActive(true, options: .notifyOthersOnDeactivation)
     }
 
-    private func listen() {
-        guard isActive else { return }
-        guard let recognizer, recognizer.isAvailable else {
-            errorText = "Speech recognition isn't available right now."
-            phase = .idle
-            return
-        }
-        stopListening()
-        transcript = ""
-        let request = SFSpeechAudioBufferRecognitionRequest()
-        request.shouldReportPartialResults = true
-        if recognizer.supportsOnDeviceRecognition { request.requiresOnDeviceRecognition = true }
-        self.request = request
-
+    /// Starts the microphone once for the whole conversation.
+    private func startMicrophone() -> Bool {
         let input = engine.inputNode
         input.removeTap(onBus: 0)
+        let sink = self.sink
         input.installTap(onBus: 0, bufferSize: 1024, format: input.outputFormat(forBus: 0)) { [weak self] buffer, _ in
+            guard let request = sink.request else { return }
             request.append(buffer)
             guard let data = buffer.floatChannelData?[0] else { return }
             let count = Int(buffer.frameLength)
@@ -1245,11 +1265,32 @@ struct CalmViewedImage: Identifiable {
         engine.prepare()
         do {
             try engine.start()
+            return true
         } catch {
             errorText = "Couldn't start the microphone."
             phase = .idle
+            return false
+        }
+    }
+
+    private func listen() {
+        guard isActive else { return }
+        guard let recognizer, recognizer.isAvailable else {
+            errorText = "Speech recognition isn't available right now."
+            phase = .idle
             return
         }
+        stopRecognition()
+        if !engine.isRunning {
+            configureSession()
+            try? engine.start()
+        }
+        transcript = ""
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.shouldReportPartialResults = true
+        if recognizer.supportsOnDeviceRecognition { request.requiresOnDeviceRecognition = true }
+        sink.request = request
+
         phase = .listening
         lastChange = Date()
         task = recognizer.recognitionTask(with: request) { [weak self] result, error in
@@ -1278,27 +1319,43 @@ struct CalmViewedImage: Identifiable {
     private func finishUtterance() {
         let text = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
         guard phase == .listening, !text.isEmpty else { return }
-        stopListening()
+        stopRecognition()
         phase = .thinking
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         onUtterance?(text)
     }
 
-    private func stopListening() {
+    /// Stops recognizing; the microphone itself keeps running.
+    private func stopRecognition() {
         silenceTimer?.invalidate()
         silenceTimer = nil
-        if engine.isRunning { engine.stop() }
-        engine.inputNode.removeTap(onBus: 0)
-        request?.endAudio()
+        sink.request?.endAudio()
+        sink.request = nil
         task?.cancel()
-        request = nil
         task = nil
         level = 0
+    }
+
+    private func stopSpeaking() {
+        speechTask?.cancel()
+        speechTask = nil
+        player?.stop()
+        player = nil
+        synthesizer.stopSpeaking(at: .immediate)
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         Task { @MainActor in
             if self.phase == .speaking { self.listen() }
+        }
+    }
+
+    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        Task { @MainActor in
+            if self.phase == .speaking, self.player === player {
+                self.player = nil
+                self.listen()
+            }
         }
     }
 
@@ -1320,6 +1377,44 @@ struct CalmViewedImage: Identifiable {
         body = body.replacingOccurrences(of: "\n- ", with: "\n").replacingOccurrences(of: "\n* ", with: "\n")
         body = body.replacingOccurrences(of: "mg/dL", with: "milligrams per deciliter")
         return body.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+/// Where the always-on microphone sends its audio. Read on the audio thread, set on the main one.
+final class KelexAudioSink: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current: SFSpeechAudioBufferRecognitionRequest?
+
+    var request: SFSpeechAudioBufferRecognitionRequest? {
+        get { lock.lock(); defer { lock.unlock() }; return current }
+        set { lock.lock(); current = newValue; lock.unlock() }
+    }
+}
+
+/// A human-sounding voice for Kelex from OpenAI's text-to-speech, used when an OpenAI key is set.
+enum KelexNaturalVoice {
+    static let model = "gpt-4o-mini-tts"
+    static let voice = "ash"
+    static let style = """
+        Calm, warm and steady, like a thoughtful friend who knows the data. Natural conversational \
+        pace with small pauses, clear and unhurried. Not robotic, not salesy, not overly cheerful.
+        """
+
+    static func audio(for text: String, key: String) async throws -> Data {
+        var request = URLRequest(url: URL(string: "https://api.openai.com/v1/audio/speech")!, timeoutInterval: 30)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        request.httpBody = try JSONSerialization.data(withJSONObject: [
+            "model": model,
+            "voice": voice,
+            "input": String(text.prefix(4000)),
+            "instructions": style,
+            "response_format": "mp3",
+        ])
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty else { throw CalmCoachError.unreadable }
+        return data
     }
 }
 

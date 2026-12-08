@@ -585,6 +585,7 @@ struct CalmCoachView: View {
     @State private var errorText: String?
     @State private var showsHistory = false
     @State private var showsKeySheet = false
+    @State private var showsVoiceSettings = false
     @State private var savedGoals: Set<String> = []
     @State private var goalData: CalmGoalData?
     @State private var goals: [CalmGoalProgress] = []
@@ -659,6 +660,11 @@ struct CalmCoachView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
                 ToolbarItemGroup(placement: .primaryAction) {
+                    Button {
+                        if isVoiceMode { endVoice() }
+                        showsVoiceSettings = true
+                    } label: { Image(systemName: "speaker.wave.2") }
+                        .accessibilityLabel("Kelex's voice")
                     Button { showsHistory = true } label: { Image(systemName: "clock.arrow.circlepath") }
                         .accessibilityLabel("Past conversations")
                     Button { startNew() } label: { Image(systemName: "square.and.pencil") }
@@ -670,6 +676,9 @@ struct CalmCoachView: View {
                     conversation = picked
                     errorText = nil
                 }
+            }
+            .sheet(isPresented: $showsVoiceSettings) {
+                KelexVoiceSettingsView()
             }
             .sheet(isPresented: $showsKeySheet) {
                 MealAISettingsSheet(onSaved: { Task { await requestReply() } })
@@ -1125,6 +1134,8 @@ struct CalmViewedImage: Identifiable {
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var transcript = ""
     @Published private(set) var errorText: String?
+    /// Why the last answer used the iPhone voice instead of the chosen natural one.
+    @Published private(set) var fallbackNote: String?
     /// 0...1, how loud the microphone is, for the orb.
     @Published private(set) var level: Double = 0
 
@@ -1224,18 +1235,32 @@ struct CalmViewedImage: Identifiable {
         guard !spoken.isEmpty else { listen(); return }
         phase = .speaking
         speechTask = Task { @MainActor [weak self] in
-            // a natural voice when there's an OpenAI key; the phone's own voice otherwise
-            if let key = AIKeyStore.value(.openai), let audio = try? await KelexNaturalVoice.audio(for: spoken, key: key) {
-                guard let self, !Task.isCancelled, self.phase == .speaking else { return }
-                if let player = try? AVAudioPlayer(data: audio) {
-                    player.delegate = self
-                    self.player = player
-                    if player.play() { return }
+            // the chosen natural voice when it can be reached; this iPhone's voice otherwise, saying why
+            if let name = KelexVoiceChoice.naturalVoice {
+                var reason = "No OpenAI key saved"
+                if let key = AIKeyStore.value(.openai) {
+                    do {
+                        let audio = try await KelexNaturalVoice.audio(for: spoken, key: key, voice: name)
+                        guard let self, !Task.isCancelled, self.phase == .speaking else { return }
+                        let player = try AVAudioPlayer(data: audio)
+                        player.delegate = self
+                        self.player = player
+                        if player.play() {
+                            self.fallbackNote = nil
+                            KelexVoiceChoice.lastFallback = nil
+                            return
+                        }
+                        reason = "The natural voice couldn't play"
+                    } catch {
+                        reason = KelexNaturalVoice.message(for: error)
+                    }
                 }
+                KelexVoiceChoice.lastFallback = reason
+                self?.fallbackNote = "Using iPhone voice: \(reason)"
             }
             guard let self, !Task.isCancelled, self.phase == .speaking else { return }
             let utterance = AVSpeechUtterance(string: spoken)
-            utterance.voice = Self.voice
+            utterance.voice = KelexVoiceChoice.appleVoice
             utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 1.02
             self.synthesizer.speak(utterance)
         }
@@ -1365,17 +1390,6 @@ struct CalmViewedImage: Identifiable {
         }
     }
 
-    /// The best installed English voice: premium, then enhanced, then the default.
-    private static var voice: AVSpeechSynthesisVoice? {
-        let language = Locale.current.language.languageCode?.identifier == "en" ? (Locale.current.identifier.replacingOccurrences(of: "_", with: "-")) : "en-US"
-        let voices = AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix("en") }
-        let sameRegion = voices.filter { $0.language == language }
-        for quality in [AVSpeechSynthesisVoiceQuality.premium, .enhanced] {
-            if let voice = sameRegion.first(where: { $0.quality == quality }) ?? voices.first(where: { $0.quality == quality }) { return voice }
-        }
-        return AVSpeechSynthesisVoice(language: language) ?? AVSpeechSynthesisVoice(language: "en-US")
-    }
-
     /// The reply without its action lines and markdown, ready to read aloud.
     static func speakable(_ text: String) -> String {
         var body = CalmCoachReply(text).body
@@ -1400,13 +1414,23 @@ final class KelexAudioSink: @unchecked Sendable {
 /// A human-sounding voice for Kelex from OpenAI's text-to-speech, used when an OpenAI key is set.
 enum KelexNaturalVoice {
     static let model = "gpt-4o-mini-tts"
-    static let voice = "ash"
     static let style = """
         Calm, warm and steady, like a thoughtful friend who knows the data. Natural conversational \
         pace with small pauses, clear and unhurried. Not robotic, not salesy, not overly cheerful.
         """
 
-    static func audio(for text: String, key: String) async throws -> Data {
+    struct Failure: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+
+    static func message(for error: Error) -> String {
+        if let failure = error as? Failure { return failure.message }
+        if (error as? URLError) != nil { return "No internet connection" }
+        return "The natural voice couldn't play"
+    }
+
+    static func audio(for text: String, key: String, voice: String) async throws -> Data {
         var request = URLRequest(url: URL(string: "https://api.openai.com/v1/audio/speech")!, timeoutInterval: 30)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -1419,8 +1443,13 @@ enum KelexNaturalVoice {
             "response_format": "mp3",
         ])
         let (data, response) = try await URLSession.shared.data(for: request)
-        guard (response as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty else { throw CalmCoachError.unreadable }
-        return data
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        switch status {
+        case 200 where !data.isEmpty: return data
+        case 401, 403: throw Failure(message: "OpenAI didn't accept the saved key")
+        case 429: throw Failure(message: "OpenAI account is out of credit or busy")
+        default: throw Failure(message: "OpenAI voice unavailable (\(status))")
+        }
     }
 }
 
@@ -1466,6 +1495,8 @@ struct KelexVoicePanel: View {
                 .animation(.none, value: status)
             if let error = voice.errorText {
                 Text(error).font(.footnote).foregroundStyle(Color(.systemOrange)).multilineTextAlignment(.center)
+            } else if let note = voice.fallbackNote {
+                Text(note).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 24)
             }
             Button(role: .destructive, action: end) {
                 Label("End conversation", systemImage: "xmark")
@@ -1481,5 +1512,244 @@ struct KelexVoicePanel: View {
         .padding(.top, 14)
         .padding(.bottom, 10)
         .background(.bar)
+    }
+}
+
+// MARK: - Choosing Kelex's voice
+
+/// Which voice Kelex speaks with: one of OpenAI's natural voices, or a voice installed on this iPhone.
+enum KelexVoiceChoice {
+    private static let storeKey = "kelexVoiceChoice"
+    private static let fallbackKey = "kelexVoiceLastFallback"
+
+    struct NaturalVoice: Identifiable {
+        let id: String
+        let feel: String
+        var name: String { id.prefix(1).uppercased() + id.dropFirst() }
+        var choice: String { "openai:" + id }
+    }
+
+    static let naturalVoices: [NaturalVoice] = [
+        .init(id: "marin", feel: "Warm and relaxed, the most lifelike"),
+        .init(id: "cedar", feel: "Deeper, calm and lifelike"),
+        .init(id: "ash", feel: "Clear, steady and friendly"),
+        .init(id: "sage", feel: "Gentle and thoughtful"),
+        .init(id: "ballad", feel: "Soft and expressive"),
+        .init(id: "coral", feel: "Bright and upbeat"),
+        .init(id: "verse", feel: "Lively and animated"),
+        .init(id: "echo", feel: "Even and neutral"),
+        .init(id: "onyx", feel: "Low and assured"),
+        .init(id: "nova", feel: "Energetic"),
+        .init(id: "shimmer", feel: "Light and airy"),
+    ]
+
+    /// "openai:<voice>" or "apple:<identifier>". Nothing chosen yet means the natural Ash voice.
+    static var current: String {
+        get { UserDefaults.standard.string(forKey: storeKey) ?? "openai:ash" }
+        set { UserDefaults.standard.set(newValue, forKey: storeKey) }
+    }
+
+    static var naturalVoice: String? {
+        current.hasPrefix("openai:") ? String(current.dropFirst("openai:".count)) : nil
+    }
+
+    /// The chosen iPhone voice, or the best one installed when a natural voice is chosen.
+    static var appleVoice: AVSpeechSynthesisVoice? {
+        if current.hasPrefix("apple:"), let voice = AVSpeechSynthesisVoice(identifier: String(current.dropFirst("apple:".count))) {
+            return voice
+        }
+        return installedVoices.first ?? AVSpeechSynthesisVoice(language: "en-US")
+    }
+
+    /// Why the last answer fell back to the iPhone voice; nil when the natural voice worked.
+    static var lastFallback: String? {
+        get { UserDefaults.standard.string(forKey: fallbackKey) }
+        set { UserDefaults.standard.set(newValue, forKey: fallbackKey) }
+    }
+
+    /// English voices on this iPhone, best first, leaving out the novelty and robotic ones.
+    static var installedVoices: [AVSpeechSynthesisVoice] {
+        let region = Locale.current.identifier.replacingOccurrences(of: "_", with: "-")
+        return AVSpeechSynthesisVoice.speechVoices()
+            .filter { $0.language.hasPrefix("en") && !$0.identifier.contains("speech.synthesis") && !$0.identifier.contains("eloquence") }
+            .sorted {
+                if $0.quality != $1.quality { return $0.quality.rawValue > $1.quality.rawValue }
+                if ($0.language == region) != ($1.language == region) { return $0.language == region }
+                return $0.name < $1.name
+            }
+    }
+
+    static func qualityName(_ voice: AVSpeechSynthesisVoice) -> String {
+        switch voice.quality {
+        case .premium: return "Premium"
+        case .enhanced: return "Enhanced"
+        default: return "Standard"
+        }
+    }
+}
+
+/// Plays a short sample of a voice so it can be heard before choosing it.
+@MainActor final class KelexVoicePreview: ObservableObject {
+    @Published private(set) var loading: String?
+    @Published private(set) var errorText: String?
+    private var player: AVAudioPlayer?
+    private let synthesizer = AVSpeechSynthesizer()
+    private var task: Task<Void, Never>?
+
+    static let sample = "Hi, I'm Kelex. You've stayed in range most of today, and lunch barely moved you. Nice work."
+
+    func play(_ choice: String) {
+        stop()
+        errorText = nil
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
+        try? AVAudioSession.sharedInstance().setActive(true)
+        if choice.hasPrefix("openai:") {
+            guard let key = AIKeyStore.value(.openai) else {
+                errorText = "Paste an OpenAI key above to hear the natural voices."
+                return
+            }
+            loading = choice
+            let voice = String(choice.dropFirst("openai:".count))
+            task = Task { @MainActor [weak self] in
+                do {
+                    let audio = try await KelexNaturalVoice.audio(for: Self.sample, key: key, voice: voice)
+                    guard let self, !Task.isCancelled else { return }
+                    self.loading = nil
+                    self.player = try AVAudioPlayer(data: audio)
+                    self.player?.play()
+                } catch {
+                    guard let self, !Task.isCancelled else { return }
+                    self.loading = nil
+                    self.errorText = KelexNaturalVoice.message(for: error)
+                }
+            }
+        } else {
+            let utterance = AVSpeechUtterance(string: Self.sample)
+            utterance.voice = AVSpeechSynthesisVoice(identifier: String(choice.dropFirst("apple:".count)))
+            synthesizer.speak(utterance)
+        }
+    }
+
+    func stop() {
+        task?.cancel()
+        task = nil
+        loading = nil
+        player?.stop()
+        player = nil
+        synthesizer.stopSpeaking(at: .immediate)
+    }
+}
+
+/// Tap a voice to hear it and make it Kelex's voice.
+struct KelexVoiceSettingsView: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+    @StateObject private var preview = KelexVoicePreview()
+    @State private var selection = KelexVoiceChoice.current
+    @State private var hasKey = AIKeyStore.isSet(.openai)
+    @State private var keyMessage: String?
+    private let installed = KelexVoiceChoice.installedVoices
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if selection.hasPrefix("openai:"), let fallback = KelexVoiceChoice.lastFallback {
+                    Section {
+                        Label("Last answer used the iPhone voice: \(fallback).", systemImage: "exclamationmark.triangle")
+                            .font(.footnote)
+                            .foregroundStyle(Color(.systemOrange))
+                    }
+                }
+
+                Section {
+                    if !hasKey {
+                        PasteButton(payloadType: String.self) { strings in
+                            Task { @MainActor in savePastedKey(strings.first ?? "") }
+                        }
+                        .labelStyle(.titleAndIcon)
+                        Button { openURL(URL(string: "https://platform.openai.com/api-keys")!) } label: {
+                            Label("Get an OpenAI key", systemImage: "arrow.up.right.square")
+                        }
+                    }
+                    if let keyMessage {
+                        Text(keyMessage).font(.footnote).foregroundStyle(hasKey ? Color.secondary : Color(.systemOrange))
+                    }
+                    ForEach(KelexVoiceChoice.naturalVoices) { voice in
+                        row(choice: voice.choice, title: voice.name, detail: voice.feel)
+                    }
+                } header: {
+                    Text("Natural voices")
+                } footer: {
+                    Text(hasKey
+                         ? "Spoken by OpenAI and billed to your OpenAI account, about a cent for a few minutes of talking. Needs internet; without it Kelex uses the iPhone voice."
+                         : "These need an OpenAI key. Copy one from OpenAI, then tap Paste.")
+                }
+
+                Section {
+                    ForEach(installed, id: \.identifier) { voice in
+                        row(choice: "apple:" + voice.identifier, title: voice.name, detail: "\(KelexVoiceChoice.qualityName(voice)) · \(voice.language)")
+                    }
+                } header: {
+                    Text("On this iPhone")
+                } footer: {
+                    if !installed.contains(where: { $0.quality == .premium }) {
+                        Text("Free and offline. iOS doesn't let apps download voices, but you can add a better one once: Settings › Accessibility › Spoken Content › Voices › English, then download one marked Premium. It appears here.")
+                    } else {
+                        Text("Free and works offline.")
+                    }
+                }
+            }
+            .navigationTitle("Kelex's voice")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+            .safeAreaInset(edge: .bottom) {
+                if let error = preview.errorText {
+                    Text(error)
+                        .font(.footnote)
+                        .foregroundStyle(Color(.systemOrange))
+                        .padding(10)
+                        .frame(maxWidth: .infinity)
+                        .background(.bar)
+                }
+            }
+        }
+        .colorScheme(.dark)
+        .onDisappear { preview.stop() }
+    }
+
+    private func row(choice: String, title: String, detail: String) -> some View {
+        Button {
+            selection = choice
+            KelexVoiceChoice.current = choice
+            if choice.hasPrefix("apple:") { KelexVoiceChoice.lastFallback = nil }
+            preview.play(choice)
+        } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).foregroundStyle(.primary)
+                    Text(detail).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if preview.loading == choice {
+                    ProgressView()
+                } else if selection == choice {
+                    Image(systemName: "checkmark").foregroundStyle(CalmHomePalette.line)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func savePastedKey(_ pasted: String) {
+        guard AIKeyStore.looksValid(pasted, for: .openai) else {
+            keyMessage = "That doesn't look like an OpenAI API key."
+            return
+        }
+        AIKeyStore.save(pasted, for: .openai)
+        hasKey = true
+        keyMessage = "Saved \(AIKeyStore.masked(pasted)). Tap a voice to hear it."
     }
 }

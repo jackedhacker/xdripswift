@@ -354,7 +354,7 @@ struct CalmQuickLogView: View {
                 Button(loggedCount > 0 ? "Done" : "Cancel") { loggedCount > 0 ? onSave() : onCancel() }
             }
         }
-        .photosPicker(isPresented: $showsLibrary, selection: $libraryItem, matching: .images)
+        .photosPicker(isPresented: $showsLibrary, selection: $libraryItem, matching: .images, preferredItemEncoding: .current)
         .onChange(of: libraryItem) { item in
             guard let item else { return }
             Task {

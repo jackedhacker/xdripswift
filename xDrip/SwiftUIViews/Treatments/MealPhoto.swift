@@ -560,10 +560,23 @@ final class MealCameraPresenter: NSObject, UIImagePickerControllerDelegate, UINa
 enum MealPhotoLoader {
     static let failureMessage = "Couldn't load that photo. If it's in iCloud, open it in Photos first, then try again."
 
+    /// A photo that is still downloading from iCloud, or still being handed over by the picker,
+    /// often fails the first request and works a moment later, so try a few times before giving up.
     static func load(_ item: PhotosPickerItem, maxDimension: CGFloat = 2048) async -> (image: UIImage, data: Data)? {
-        guard let data = try? await item.loadTransferable(type: Data.self) else { return nil }
-        let image = await Task.detached(priority: .userInitiated) { downsample(data, maxDimension: maxDimension) }.value
-        return image.map { ($0, data) }
+        for attempt in 0..<4 {
+            if let data = await loadData(item),
+               let image = await Task.detached(priority: .userInitiated, operation: { downsample(data, maxDimension: maxDimension) }).value {
+                return (image, data)
+            }
+            try? await Task.sleep(nanoseconds: UInt64(attempt + 1) * 700_000_000)
+        }
+        return nil
+    }
+
+    /// The original file first (no re-encoding, works for large and HEIC photos), then plain data.
+    private static func loadData(_ item: PhotosPickerItem) async -> Data? {
+        if let file = try? await item.loadTransferable(type: PickedPhotoFile.self), !file.data.isEmpty { return file.data }
+        return try? await item.loadTransferable(type: Data.self)
     }
 
     static func downsample(_ data: Data, maxDimension: CGFloat) -> UIImage? {
@@ -577,6 +590,17 @@ enum MealPhotoLoader {
         ] as CFDictionary
         guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else { return nil }
         return UIImage(cgImage: cgImage)
+    }
+}
+
+/// A picked photo received as a file; read before the picker removes its temporary copy.
+struct PickedPhotoFile: Transferable {
+    let data: Data
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .image) { received in
+            PickedPhotoFile(data: try Data(contentsOf: received.file))
+        }
     }
 }
 
@@ -1001,7 +1025,7 @@ struct MealPhotoSection: View {
                     }
                     .buttonStyle(.bordered)
                 }
-                PhotosPicker(selection: $libraryItem, matching: .images) {
+                PhotosPicker(selection: $libraryItem, matching: .images, preferredItemEncoding: .current) {
                     Label(image == nil ? "Choose photo" : "Choose another", systemImage: "photo.on.rectangle")
                         .frame(maxWidth: .infinity)
                 }

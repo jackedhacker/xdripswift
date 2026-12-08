@@ -586,6 +586,7 @@ struct CalmCoachView: View {
     @State private var showsHistory = false
     @State private var showsKeySheet = false
     @State private var showsVoiceSettings = false
+    @State private var isLoadingPhoto = false
     @State private var savedGoals: Set<String> = []
     @State private var goalData: CalmGoalData?
     @State private var goals: [CalmGoalProgress] = []
@@ -683,16 +684,20 @@ struct CalmCoachView: View {
             .sheet(isPresented: $showsKeySheet) {
                 MealAISettingsSheet(onSaved: { Task { await requestReply() } })
             }
-            .photosPicker(isPresented: $showsLibrary, selection: $libraryItem, matching: .images)
+            .photosPicker(isPresented: $showsLibrary, selection: $libraryItem, matching: .images, preferredItemEncoding: .current)
             .onChange(of: libraryItem) { item in
                 guard let item else { return }
+                isLoadingPhoto = true
                 Task {
                     if let loaded = await MealPhotoLoader.load(item) {
                         await MainActor.run { attachment = loaded.image }
                     } else {
                         await MainActor.run { errorText = MealPhotoLoader.failureMessage }
                     }
-                    await MainActor.run { libraryItem = nil }
+                    await MainActor.run {
+                        isLoadingPhoto = false
+                        libraryItem = nil
+                    }
                 }
             }
             .fullScreenCover(item: $viewedImage) { item in
@@ -888,6 +893,14 @@ struct CalmCoachView: View {
                 Text("Listening… tap stop when you're done.").font(.footnote).foregroundStyle(.secondary)
             } else if let error = dictation.errorText {
                 Text(error).font(.footnote).foregroundStyle(Color(.systemOrange))
+            }
+            if isLoadingPhoto {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("Loading photo…").font(.footnote).foregroundStyle(.secondary)
+                    Spacer()
+                }
+                .padding(.horizontal, 4)
             }
             if let attachment {
                 HStack(spacing: 10) {

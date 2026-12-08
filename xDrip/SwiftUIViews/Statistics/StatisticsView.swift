@@ -35,8 +35,8 @@ struct StatisticsView: View {
         .navigationTitle(Texts_Common.statisticsTitle)
         .navigationBarTitleDisplayMode(.large)
         .toolbarBackground(StatisticsCalmStyle.background, for: .navigationBar)
-        .toolbarColorScheme(StatisticsCalmStyle.isOn ? .light : nil, for: .navigationBar)
-        .environment(\.agpUsesLightPalette, StatisticsCalmStyle.isOn)
+        .toolbarColorScheme(StatisticsCalmStyle.isOn ? windowColorScheme : nil, for: .navigationBar)
+        .environment(\.agpUsesLightPalette, StatisticsCalmStyle.isOn && windowColorScheme == .light)
         .environment(\.colorScheme, StatisticsCalmStyle.isOn ? windowColorScheme : .dark)
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
@@ -238,7 +238,10 @@ private enum StatisticsCalmStyle {
         guard isOn else { return color }
         switch color {
         case GlucoseReportColors.veryLow, GlucoseReportColors.veryHigh:
-            return Color(red: 0.62, green: 0.18, blue: 0.16)
+            // a deeper red on light pages; brighter on dark ones so it doesn't sink into the navy
+            return Color(UIColor { $0.userInterfaceStyle == .dark
+                ? UIColor(red: 0.93, green: 0.33, blue: 0.30, alpha: 1)
+                : UIColor(red: 0.62, green: 0.18, blue: 0.16, alpha: 1) })
         case GlucoseReportColors.low:
             return CalmHomePalette.low
         case GlucoseReportColors.target:
